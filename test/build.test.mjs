@@ -1,0 +1,459 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
+import { execFileSync, spawnSync } from "node:child_process";
+import ts from "typescript";
+import { build } from "../dist/index.js";
+
+function fixture(files, config = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-cmacro-"));
+  for (const [name, code] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), code);
+  }
+  const project = path.join(dir, "tsconfig.json");
+  fs.writeFileSync(
+    project,
+    JSON.stringify({
+      compilerOptions: {
+        target: "ES2020",
+        strict: true,
+        types: [],
+        lib: ["ES2020"],
+        ...config,
+      },
+    }),
+  );
+  return { dir, entry: path.join(dir, "main.ts"), tsconfig: project };
+}
+
+function executeFlat(code) {
+  const js = ts.transpileModule(code + "\n globalThis.result = main();", {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.None,
+    },
+  }).outputText;
+  const context = vm.createContext({});
+  vm.runInContext(js, context);
+  return JSON.parse(JSON.stringify(context.result));
+}
+
+function executeModules(dir) {
+  const cache = new Map();
+  const context = vm.createContext({});
+  const emitted = new Map();
+  const program = ts.createProgram([path.join(dir, "main.ts")], {
+    target: ts.ScriptTarget.ES2020,
+    module: ts.ModuleKind.CommonJS,
+    types: [],
+    strict: true,
+  });
+  program.emit(undefined, (filename, code) =>
+    emitted.set(path.resolve(filename), code),
+  );
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename).exports;
+    const module = { exports: {} };
+    cache.set(filename, module);
+    const code = emitted.get(filename.replace(/\.ts$/, ".js"));
+    assert.ok(code, `Missing compiled module: ${filename}`);
+    const fn = vm.runInContext(
+      `(function(require,module,exports){${code}\n})`,
+      context,
+    );
+    fn(
+      (spec) => load(path.resolve(path.dirname(filename), spec + ".ts")),
+      module,
+      module.exports,
+    );
+    return module.exports;
+  }
+  return JSON.parse(JSON.stringify(load(path.join(dir, "main.ts")).main()));
+}
+
+function differential(files, options = {}) {
+  const f = fixture(files);
+  try {
+    const code = build({ ...f, ...options });
+    assert.deepEqual(executeFlat(code), executeModules(f.dir));
+    assert.doesNotMatch(code, /\b(?:import|export)\s/);
+    return code;
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+}
+
+test("named imports, live aliases, conflicting private symbols, shadows and object keys", () => {
+  differential({
+    "a.ts":
+      "export let state = 1; const helper = 2; export function increment(){ state += helper; }",
+    "b.ts":
+      "const helper = 8; export const state = helper; export const { value } = {value: 7};",
+    "main.ts": `import {state as stateA, increment} from './a'; import {state as stateB, value} from './b';
+        export function main(){ increment(); const obj = {stateA, value}; const shadow = (stateA: number) => stateA; return [stateA, stateB, obj.stateA, obj.value, shadow(9)]; }`,
+  });
+});
+
+test("default expressions, identifiers, named and anonymous declarations", () => {
+  differential({
+    "a.ts": "let value = 2; export default value; value = 9;",
+    "b.ts": "export default function(){ return 3; }",
+    "c.ts": "export default class { value = 4; }",
+    "d.ts": "export default function named(){ return 5; }",
+    "main.ts": `import a from './a'; import b from './b'; import C from './c'; import d from './d'; export function main(){ return [a,b(),new C().value,d()]; }`,
+  });
+});
+
+test("side effects execute once and before importer statements, including late imports", () => {
+  differential({
+    "init.ts":
+      'const g = globalThis as any; g.events = [...(g.events ?? []), "init"];',
+    "a.ts":
+      'import "./init"; (globalThis as any).events.push("a"); export const a = 1;',
+    "main.ts":
+      '(globalThis as any).events ??= []; import "./init"; import {a} from "./a"; export function main(){ return [(globalThis as any).events, a]; }',
+  });
+});
+
+test("barrels, export star, re-export aliases and live re-exported defaults", () => {
+  differential({
+    "a.ts": "export let value = 1; export function inc(){value++}",
+    "barrel.ts":
+      'export * from "./a"; export {value as default, value as renamed} from "./a";',
+    "main.ts":
+      'import value, {renamed, inc} from "./barrel"; export function main(){inc();return [value, renamed]}',
+  });
+});
+
+test("static namespace members, namespace types and namespace re-exports", () => {
+  differential({
+    "a.ts": "export const value = 3; export interface Shape { value: number }",
+    "barrel.ts": 'export * as utils from "./a";',
+    "main.ts":
+      'import {utils} from "./barrel"; export function main(){const obj: utils.Shape = {value: utils.value}; return obj.value;}',
+  });
+});
+
+test("type-only and inline type imports retain types without running initialization", () => {
+  differential({
+    "types.ts":
+      "export interface Shape {value: number}; export const base = 3; (globalThis as any).effect = true;",
+    "main.ts":
+      'import type {Shape} from "./types"; import {type base} from "./types"; export function main(){const obj: Shape = {value: 2}; const x: typeof base = 3; return [obj.value, x, !!(globalThis as any).effect];}',
+  });
+});
+
+test("a module reached by both value and type imports initializes once", () => {
+  differential({
+    "a.ts":
+      "export interface Shape {value: number}; export const value = 3; (globalThis as any).count = ((globalThis as any).count ?? 0) + 1;",
+    "main.ts":
+      'import type {Shape} from "./a"; import {value} from "./a"; export function main(){const x: Shape = {value};return [x.value,(globalThis as any).count]}',
+  });
+});
+
+test("compact preserves template literal whitespace exactly", () => {
+  const files = {
+    "main.ts":
+      "export function main(){ return `first\n\n\n   \nsecond   \n`; }",
+  };
+  differential(files, { compact: true });
+  differential(files, { compact: false });
+});
+
+test("tsconfig extends, paths, lib and strict are honored", () => {
+  const f = fixture(
+    {
+      "base.json":
+        '{"compilerOptions":{"strict":false,"lib":["ES2020"],"types":[]}}',
+      "lib/a.ts": "export const value = 3;",
+      "main.ts":
+        'import {value} from "@lib/a"; export function main(x){return value + (x ?? 0)}',
+    },
+    { baseUrl: ".", paths: { "@lib/*": ["lib/*"] }, strict: false },
+  );
+  try {
+    const config = JSON.parse(fs.readFileSync(f.tsconfig, "utf8"));
+    config.extends = "./base.json";
+    delete config.compilerOptions.strict;
+    fs.writeFileSync(f.tsconfig, JSON.stringify(config));
+    assert.equal(executeFlat(build(f)), 3);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("runtime cycles report the full dependency chain", () => {
+  const f = fixture({
+    "main.ts": 'import "./a";',
+    "a.ts": 'import "./b";',
+    "b.ts": 'import "./main";',
+  });
+  try {
+    assert.throws(
+      () => build(f),
+      /Circular runtime dependency:.*main.ts.*a.ts.*b.ts.*main.ts/,
+    );
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("type-only cycles are allowed", () => {
+  differential({
+    "a.ts": 'import type {B} from "./b"; export interface A {b?: B}',
+    "b.ts": 'import type {A} from "./a"; export interface B {a?: A}',
+    "main.ts":
+      'import type {A} from "./a"; export function main(){ const a: A = {}; return !!a.b; }',
+  });
+});
+
+test("unsupported namespace objects and external modules fail explicitly", () => {
+  for (const files of [
+    {
+      "a.ts": "export const value = 1;",
+      "main.ts":
+        'import * as utils from "./a"; export function main(){return Object.keys(utils)}',
+    },
+    {
+      "a.d.ts": "export const value: number;",
+      "main.ts":
+        'import {value} from "./a"; export function main(){return value}',
+    },
+  ]) {
+    const f = fixture(files);
+    try {
+      assert.throws(
+        () => build(f),
+        /Namespace objects|declaration-only module/,
+      );
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("output validation rejects conflicting global declarations", () => {
+  const f = fixture({
+    "main.ts": "export const Array = 1; export function main(){return Array}",
+  });
+  try {
+    assert.throws(() => build(f), /Array/);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("default snapshots survive multiple re-export and local import aliases", () => {
+  differential({
+    "a.ts": "let x = 2; export default x; x = 5;",
+    "b.ts": 'export {default as value} from "./a";',
+    "c.ts": 'import {value as local} from "./b"; export {local as result};',
+    "main.ts":
+      'import {result} from "./c"; export function main(){return result}',
+  });
+});
+
+test("nested module-scope var declarations are renamed and binding keys are preserved", () => {
+  differential({
+    "a.ts": "if (true) {var value = 2;} export function read(){return value!}",
+    "b.ts": "var value = 3; export function read(){return value}",
+    "main.ts":
+      'import {read as a} from "./a"; import {read as b} from "./b"; export function main(){return [a(),b()]}',
+  });
+});
+
+test("local declaration files can be imported as types", () => {
+  differential({
+    "shape.d.ts": "export interface Shape { value: number }",
+    "main.ts":
+      'import type {Shape} from "./shape"; export function main(){const x: Shape = {value: 3};return x.value}',
+  });
+});
+
+test("module functions keep strict receiver semantics", () => {
+  differential({
+    "a.ts":
+      "export function receiver(this: unknown){ return this === undefined; }",
+    "main.ts":
+      'import {receiver as call} from "./a"; export function main(){return call()}',
+  });
+});
+
+test("namespace calls fail instead of silently changing this", () => {
+  const f = fixture({
+    "a.ts": "export function receiver(this: unknown){ return this; }",
+    "main.ts":
+      'import * as ns from "./a"; export function main(){return ns.receiver()}',
+  });
+  try {
+    assert.throws(() => build(f), /Namespace method calls/);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("module-level this, including lexical arrows, becomes undefined", () => {
+  const f = fixture({
+    "main.ts":
+      "const receiver = this; const arrow = () => this; export function main(){return [receiver === undefined, arrow() === undefined]}",
+  });
+  try {
+    assert.deepEqual(executeFlat(build(f)), [true, true]);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("source diagnostics and invalid project files are reported", () => {
+  const f = fixture({ "main.ts": 'export const value: number = "bad";' });
+  try {
+    assert.throws(() => build(f), /not assignable/);
+    fs.writeFileSync(f.tsconfig, "{ broken");
+    assert.throws(() => build(f), /tsconfig.json/);
+    assert.throws(
+      () => build({ ...f, tsconfig: path.join(f.dir, "missing.json") }),
+      /missing.json/,
+    );
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("implicit type imports and unused value imports follow TypeScript import elision", () => {
+  differential({
+    "a.ts":
+      "export interface Shape {value: number}; export const unused = 3; (globalThis as any).effect = true;",
+    "main.ts":
+      'import {Shape, unused} from "./a"; export function main(){const x: Shape = {value: 2};return [x.value, !!(globalThis as any).effect]}',
+  });
+});
+
+test("verbatimModuleSyntax keeps the side effect of an inline-only type import", () => {
+  const f = fixture(
+    {
+      "a.ts":
+        "export interface Shape {value: number}; (globalThis as any).effect = true;",
+      "main.ts":
+        'import {type Shape} from "./a"; export function main(){const x: Shape = {value: 2}; return [x.value, !!(globalThis as any).effect]}',
+    },
+    { verbatimModuleSyntax: true },
+  );
+  try {
+    assert.deepEqual(executeFlat(build(f)), [2, true]);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("rewritten .ts module extensions still contribute runtime dependencies", () => {
+  const f = fixture(
+    {
+      "a.ts": "export const value = 3;",
+      "main.ts":
+        'import {value} from "./a.ts"; export function main(){return value}',
+    },
+    { rewriteRelativeImportExtensions: true },
+  );
+  try {
+    assert.equal(executeFlat(build(f)), 3);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("named default interfaces support type imports", () => {
+  differential({
+    "a.ts": "export default interface Shape {value:number}",
+    "main.ts":
+      'import type Shape from "./a"; export function main(){const x: Shape = {value:3};return x.value}',
+  });
+});
+
+test("type-only exported vars inside blocks contribute ambient declarations", () => {
+  differential({
+    "a.ts": "if (true) {var value = 2;} export {value};",
+    "main.ts":
+      'import type {value} from "./a"; export function main(){const x: typeof value = 3;return x}',
+  });
+});
+
+test("the README Clash configuration example builds", () => {
+  const f = fixture({
+    "types.ts": "export interface ClashConfig {rules?: string[]}",
+    "rules.ts":
+      'export function buildRules(old: string[]){return ["DOMAIN-SUFFIX,baidu.com,DIRECT", ...old]}',
+    "main.ts":
+      'import {buildRules} from "./rules"; import type {ClashConfig} from "./types"; function main(config: ClashConfig = {}){config.rules = buildRules(config.rules ?? []);return config}',
+  });
+  try {
+    assert.deepEqual(executeFlat(build(f)), {
+      rules: ["DOMAIN-SUFFIX,baidu.com,DIRECT"],
+    });
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI project/compact/output options work and failures do not overwrite output", () => {
+  const f = fixture({ "main.ts": "export function main(){return 3}" });
+  const cli = path.resolve("dist/cli.js");
+  const output = path.join(f.dir, "script.ts");
+  try {
+    execFileSync(process.execPath, [
+      cli,
+      f.entry,
+      "--project",
+      f.tsconfig,
+      "--compact",
+      "--output",
+      output,
+    ]);
+    assert.equal(executeFlat(fs.readFileSync(output, "utf8")), 3);
+    assert.match(
+      execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" }),
+      /--project/,
+    );
+    const before = fs.readFileSync(output, "utf8");
+    fs.writeFileSync(f.entry, 'export const x: number = "bad"');
+    const failed = spawnSync(
+      process.execPath,
+      [cli, f.entry, "-p", f.tsconfig, "-o", output],
+      { encoding: "utf8" },
+    );
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /not assignable/);
+    assert.equal(fs.readFileSync(output, "utf8"), before);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("const enum imports inline constants without executing a type-only dependency", () => {
+  differential({
+    "a.ts":
+      'export const enum E { A = -2, B = "b" }; (globalThis as any).effect = true;',
+    "main.ts":
+      'import {E} from "./a"; export function main(){return [E.A,E["B"],!!(globalThis as any).effect]}',
+  });
+});
+
+test("noEmit projects with allowImportingTsExtensions are accepted", () => {
+  const f = fixture(
+    {
+      "a.ts": "export const value = 3;",
+      "main.ts":
+        'import {value} from "./a.ts"; export function main(){return value}',
+    },
+    { noEmit: true, allowImportingTsExtensions: true },
+  );
+  try {
+    assert.equal(executeFlat(build(f)), 3);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});

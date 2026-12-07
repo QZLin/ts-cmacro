@@ -7,7 +7,9 @@
 If your runtime only understands:
 
 ```js
-function main(config) { /* ... */ }
+function main(config) {
+  /* ... */
+}
 ```
 
 …but you want to author your script like a real project, this tool is for you.
@@ -16,16 +18,14 @@ function main(config) { /* ... */ }
 
 ## Installation
 
+Requires Node.js 20 or newer. The installed CLI command is `ts-cmacro`.
+
 ```bash
 # Install globally
-npm install -g ts-cmacro
-# or
-pnpm add -g ts-cmacro
+pnpm add -g @qzlin/ts-cmacro
 
 # Install as dev dependency
-npm install -D ts-cmacro
-# or
-pnpm add -D ts-cmacro
+pnpm add -D @qzlin/ts-cmacro
 ```
 
 ## Usage
@@ -36,8 +36,11 @@ pnpm add -D ts-cmacro
 # Basic usage (outputs TypeScript)
 ts-cmacro src/main.ts -o dist/script.ts
 
-# Compact output (remove unnecessary whitespace)
+# Use fewer separators between statements (literal contents stay intact)
 ts-cmacro src/main.ts -o dist/script.ts -c
+
+# Use project compiler settings, including paths and lib
+ts-cmacro src/main.ts -p tsconfig.json -o dist/script.ts
 
 # Output to stdout
 ts-cmacro src/main.ts
@@ -49,11 +52,12 @@ ts-cmacro --help
 ### Programmatic API
 
 ```typescript
-import { build } from 'ts-cmacro';
+import { build } from "@qzlin/ts-cmacro";
 
 const code = build({
-  entry: './src/main.ts',
-  compact: true
+  entry: "./src/main.ts",
+  tsconfig: "./tsconfig.json",
+  compact: true,
 });
 
 console.log(code);
@@ -63,31 +67,31 @@ console.log(code);
 
 ## Why this exists
 
-Many real-world JavaScript runtimes are *hostile* to modern tooling:
+Many real-world JavaScript runtimes are _hostile_ to modern tooling:
 
-* No `import` / `export`
-* No module loader
-* No filesystem or network I/O
-* No control over the execution context
-* Fragile or non-standard global scope handling
+- No `import` / `export`
+- No module loader
+- No filesystem or network I/O
+- No control over the execution context
+- Fragile or non-standard global scope handling
 
 Examples include:
 
-* Clash Verge / Clash Meta global scripts (boa engine)
-* Surge / Loon / Quantumult X scripts
-* Embedded JS engines (routers, IoT, NAS)
-* WebView / injection-based environments
-* Game scripting engines
+- Clash Verge / Clash Meta global scripts (boa engine)
+- Surge / Loon / Quantumult X scripts
+- Embedded JS engines (routers, IoT, NAS)
+- WebView / injection-based environments
+- Game scripting engines
 
 In these environments, **bundlers break**, **IIFEs break**, and even `globalThis` may be unreliable.
 
 The only stable contract is:
 
-* A **single script file**
-* With **top-level declarations**
-* And a known entry function (e.g. `main`)
+- A **single script file**
+- With **top-level declarations**
+- And a known entry function (e.g. `main`)
 
-`ts-macro-script` embraces this reality instead of fighting it.
+`ts-cmacro` embraces this reality instead of fighting it.
 
 ---
 
@@ -95,16 +99,16 @@ The only stable contract is:
 
 > **Treat TypeScript as a macro language, not a module system.**
 
-* `import` is for **humans and tooling**, not the runtime
-* The **global scope is the linker**
-* All complexity is resolved at **build time**
-* The runtime receives **flat, boring, predictable JavaScript** (after transpilation)
+- `import` is for **humans and tooling**, not the runtime
+- The **global scope is the linker**
+- All complexity is resolved at **build time**
+- The runtime receives **flat, boring, predictable JavaScript** (after transpilation)
 
 Think:
 
-* C + preprocessor + linker
-* Lisp macros
-* Old-school embedded scripting
+- C + preprocessor + linker
+- Lisp macros
+- Old-school embedded scripting
 
 …but with modern TypeScript ergonomics.
 
@@ -127,23 +131,33 @@ function main(config: ClashConfig) {
 `ts-cmacro` will:
 
 1. Parse the TypeScript program using the TypeScript Compiler API
-2. Resolve `import` dependencies (relative paths only)
-3. Topologically sort source files
-4. **Remove all `import` and `export` syntax**
-5. Concatenate declarations into a single output file
+2. Resolve imports and re-exports using the supplied project configuration
+3. Order runtime dependencies and diagnose cycles
+4. Rename dependency symbols and rewrite imports to preserve live bindings
+5. Keep type-only dependencies as ambient declarations, without their side effects
+6. Remove top-level module syntax and print the AST
+7. Type-check the generated script before returning it
 
 Resulting TypeScript:
 
 ```ts
-function buildRules(old: string[]) {
+"use strict";
+
+interface __cmacro_1_ClashConfig {
+  rules?: string[];
+}
+
+function __cmacro_2_buildRules(old: string[]) {
   return ["DOMAIN-SUFFIX,baidu.com,DIRECT", ...old];
 }
 
-function main(config: ClashConfig) {
-  config.rules = buildRules(config.rules ?? []);
+function main(config: __cmacro_1_ClashConfig) {
+  config.rules = __cmacro_2_buildRules(config.rules ?? []);
   return config;
 }
 ```
+
+Generated names are deterministic; their numeric suffixes depend on the module graph.
 
 Then transpile to JavaScript using your preferred tool:
 
@@ -166,12 +180,12 @@ No wrappers. No modules. No runtime helpers.
 
 This project intentionally does **not**:
 
-* ❌ Bundle dependencies like Webpack/Rollup
-* ❌ Emit IIFE or UMD wrappers
-* ❌ Polyfill runtime features
-* ❌ Provide a module loader
-* ❌ Modify runtime globals
-* ❌ Optimize for browsers or Node
+- ❌ Bundle dependencies like Webpack/Rollup
+- ❌ Emit IIFE or UMD wrappers
+- ❌ Polyfill runtime features
+- ❌ Provide a module loader
+- ❌ Modify runtime globals
+- ❌ Optimize for browsers or Node
 
 If you want a bundler, use a bundler.
 
@@ -225,10 +239,10 @@ dist/script.js   ← flat, top-level JavaScript
 
 You keep full IDE support:
 
-* Type checking
-* Go-to-definition
-* Refactoring
-* Code navigation
+- Type checking
+- Go-to-definition
+- Refactoring
+- Code navigation
 
 The runtime gets none of the complexity.
 
@@ -236,16 +250,42 @@ The runtime gets none of the complexity.
 
 ## Status
 
-🚧 **Early design / MVP stage**
+The implementation supports named/default imports and exports, side-effect imports,
+re-exports and export stars, local type imports (including `.d.ts` files), symbol
+renaming, and live import aliases. Entry declarations keep their authored names so
+host runtimes can call `main`.
 
-The initial version focuses on:
+`tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
+checking. Project options are loaded with TypeScript's config parser, including
+`extends`, `paths`, `baseUrl`, `lib`, and `typeRoots`. The entry and its dependencies
+form the input program; unrelated files from `include` are not bundled. Module
+resolution settings are retained for input checking; output is checked as a script.
 
-* Single entry point
-* Relative imports
-* Import/export stripping
-* Ordered concatenation
+TypeScript emit determines which imports survive type erasure, including
+`verbatimModuleSyntax`. Const enum references are inlined during transformation.
 
-Future features are explicitly out of scope until the core is proven stable.
+Runtime dependency cycles are rejected with the dependency chain. Type-only cycles
+are supported. Namespace imports and namespace re-exports support static member
+and qualified type references (`utils.value`, `utils.Shape`). Namespace objects,
+computed namespace access, and namespace method/tag calls are rejected because
+flattening them would require a runtime object or change the call receiver. Use
+named imports for function calls.
+
+Declaration-only modules cannot supply runtime values. Dynamic imports, `import()`
+types, `import.meta`, deferred imports, `import =`, `export =`, top-level await,
+and module/global augmentations produce explicit errors. This is a local source
+flattener, not a bundler for Node built-ins or runtime packages.
+
+`compact` only changes separators between AST statements. String and template
+literal contents are preserved. The output includes a strict-mode directive to
+preserve module function behavior.
+
+Run the regression and execution comparison tests with:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test
+```
 
 ---
 
@@ -253,10 +293,10 @@ Future features are explicitly out of scope until the core is proven stable.
 
 You may want this tool if:
 
-* You write JS for constrained or embedded environments
-* You maintain large configuration scripts
-* You are tired of "just copy-paste everything into one file"
-* You want TypeScript ergonomics without runtime cost
+- You write JS for constrained or embedded environments
+- You maintain large configuration scripts
+- You are tired of "just copy-paste everything into one file"
+- You want TypeScript ergonomics without runtime cost
 
 If your runtime supports modern ESM—**you probably don’t need this**.
 

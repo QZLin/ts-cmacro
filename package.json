@@ -11,13 +11,13 @@
     "build": "tsc",
     "build:watch": "tsc --watch",
     "clean": "rimraf dist",
-    "prebuild": "npm run clean",
+    "prebuild": "pnpm run clean",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write \"src/**/*.ts\"",
-    "prepare": "npm run build",
-    "test": "node --test",
-    "test:coverage": "c8 npm test",
-    "prepublishOnly": "npm run build"
+    "prepare": "pnpm run build",
+    "test": "pnpm build && node --test test/*.test.mjs",
+    "test:coverage": "c8 pnpm test",
+    "prepublishOnly": "pnpm run build"
   },
   "exports": {
     ".": {
@@ -59,11 +59,11 @@
   "files": [
     "dist/**/*.js",
     "dist/**/*.d.ts",
-    "README.md",
+    "readme.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=16.0.0"
+    "node": ">=20.0.0"
   },
   "types": "dist/index.d.ts"
 }

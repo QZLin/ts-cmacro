@@ -11,22 +11,27 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - run: npm install -g pnpm
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
-      - run: pnpm install
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - run: pnpm test
 
   publish-npm:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - run: npm install -g pnpm
       - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
+          node-version: 22
+          cache: pnpm
           registry-url: https://registry.npmjs.org/
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile
       - run: pnpm publish
         env:
           NODE_AUTH_TOKEN: ${{secrets.npm_token}}

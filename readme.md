@@ -286,6 +286,11 @@ flattener, not a bundler for Node built-ins or runtime packages.
 literal contents are preserved. The output includes a strict-mode directive to
 preserve module function behavior.
 
+The project builds with TypeScript 7 through the `typescript-native` development
+dependency. Runtime source checking and AST transformations use the TypeScript
+5.9 Compiler API; TypeScript 7 does not provide that API. Build scripts invoke
+the native compiler explicitly so the two compiler versions can coexist.
+
 Run the regression and execution comparison tests with:
 
 ```bash

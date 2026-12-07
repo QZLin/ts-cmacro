@@ -12,6 +12,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # TypeScript 6+ changes/removes the legacy Compiler API used at runtime.
+    # Upgrade the native build compiler independently through typescript-native.
+    ignore:
+      - dependency-name: typescript
+        versions: [">=6"]
     groups:
       pnpm-dependencies:
         patterns:

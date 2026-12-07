@@ -1,4 +1,4 @@
-name: Auto-merge Dependabot Actions updates
+name: Auto-merge Dependabot updates
 
 on:
   workflow_run:
@@ -36,19 +36,24 @@ jobs:
                 pr.state !== 'open' || pr.draft ||
                 pr.user.login !== 'dependabot[bot]' ||
                 pr.head.repo?.full_name !== `${owner}/${repo}` ||
-                !pr.head.ref.startsWith('dependabot/github_actions/') ||
                 pr.base.ref !== context.payload.repository.default_branch ||
                 pr.head.sha !== run.head_sha
               ) continue;
+
+              const isActions = pr.head.ref.startsWith('dependabot/github_actions/');
+              const isPnpm = pr.head.ref.startsWith('dependabot/npm_and_yarn/');
+              if (!isActions && !isPnpm) continue;
 
               const files = await github.paginate(github.rest.pulls.listFiles, {
                 owner, repo, pull_number: pr.number, per_page: 100
               });
               if (!files.length || !files.every(file =>
-                /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename) &&
-                file.status === 'modified'
+                file.status === 'modified' &&
+                (isActions
+                  ? /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename)
+                  : ['package.json', 'pnpm-lock.yaml'].includes(file.filename))
               )) {
-                core.info(`Skipping #${pr.number}: changes extend beyond existing workflows.`);
+                core.info(`Skipping #${pr.number}: unexpected files for this dependency ecosystem.`);
                 continue;
               }
 

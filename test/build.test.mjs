@@ -457,3 +457,109 @@ test("noEmit projects with allowImportingTsExtensions are accepted", () => {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
+
+test("unique module declarations retain their names without generated prefixes", () => {
+  const code = differential({
+    "types.ts": "export interface Shape {value: number}",
+    "a.ts":
+      "export let counter = 1; const helper = 2; export function increment(){counter += helper}",
+    "b.ts": "export class Model {value = 4}",
+    "main.ts":
+      'import type {Shape} from "./types"; import {counter as value, increment} from "./a"; import {Model} from "./b"; export function main(){increment();const obj: Shape = {value};return [obj.value,new Model().value]}',
+  });
+  assert.doesNotMatch(code, /__cmacro_/);
+  for (const name of [
+    "Shape",
+    "counter",
+    "helper",
+    "increment",
+    "Model",
+    "main",
+  ])
+    assert.match(code, new RegExp(`\\b${name}\\b`));
+});
+
+test("only conflicting declarations are prefixed, with entry names taking priority", () => {
+  const code = differential({
+    "a.ts": "export const state = 1; export function first(){return state}",
+    "b.ts": "export const state = 2; export function second(){return state}",
+    "main.ts":
+      'import {first} from "./a"; import {second} from "./b"; const state = 3; export function main(){return [first(),second(),state]}',
+  });
+  assert.match(code, /const state = 3/);
+  assert.equal((code.match(/const __cmacro_\d+_state/g) ?? []).length, 2);
+  assert.doesNotMatch(code, /__cmacro_\d+_(first|second|main)/);
+});
+
+test("import aliases cannot be captured by parameters or object shorthand locals", () => {
+  const code = differential({
+    "a.ts": "export let value = 1; export function increment(){value++}",
+    "main.ts":
+      'import {value as current, increment} from "./a"; function read(value: number){increment();return {current,value}} export function main(){return read(9)}',
+  });
+  assert.match(code, /let __cmacro_\d+_value = 1/);
+  assert.doesNotMatch(code, /__cmacro_\d+_increment/);
+});
+
+test("unrelated nested locals do not force declaration prefixes", () => {
+  const code = differential({
+    "a.ts": "export const value = 3; export function read(){return value}",
+    "main.ts":
+      'import {read} from "./a"; function other(value: number){return value} export function main(){return [read(),other(9)]}',
+  });
+  assert.doesNotMatch(code, /__cmacro_/);
+});
+
+test("a generated default binding uses a readable name when unambiguous", () => {
+  const code = differential({
+    "a.ts": "export default function(){return 3}",
+    "main.ts": 'import run from "./a"; export function main(){return run()}',
+  });
+  assert.match(code, /function defaultExport\(/);
+  assert.doesNotMatch(code, /__cmacro_/);
+});
+
+test("global declarations that would collide are still avoided", () => {
+  const code = differential({
+    "a.ts": "export const Array = 3;",
+    "main.ts":
+      'import {Array as value} from "./a"; export function main(){return [value,Array.isArray([])]}',
+  });
+  assert.match(code, /const __cmacro_\d+_Array = 3/);
+});
+
+test("erased type parameters do not capture imported constructor calls", () => {
+  const code = differential({
+    "a.ts": "export class Model {value = 3}",
+    "main.ts":
+      'import {Model as Constructor} from "./a"; function create<Model>(){return new Constructor().value} export function main(){return create<number>()}',
+  });
+  assert.doesNotMatch(code, /__cmacro_/);
+});
+
+test("inlined const enum accesses do not require renaming for local shadows", () => {
+  const code = differential({
+    "a.ts": "export const enum E {Value = 3}",
+    "main.ts":
+      'import {E as Constants} from "./a"; function read(E: number){return [Constants.Value,E]} export function main(){return read(9)}',
+  });
+  assert.doesNotMatch(code, /__cmacro_/);
+});
+
+test("synthetic default bindings give priority to authored names, including in the entry", () => {
+  for (const files of [
+    {
+      "a.ts": "const defaultExport = 3; export default defaultExport;",
+      "main.ts":
+        'import value from "./a"; export function main(){return value}',
+    },
+    {
+      "main.ts":
+        "const defaultExport = 3; export default defaultExport; export function main(){return defaultExport}",
+    },
+  ]) {
+    const code = differential(files);
+    assert.match(code, /const defaultExport = 3/);
+    assert.match(code, /const __cmacro_\d+_defaultExport = defaultExport/);
+  }
+});

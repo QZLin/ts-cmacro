@@ -46,32 +46,46 @@ export class SymbolTransformer {
       };
       reserve(file);
     }
+    const meaning =
+      ts.SymbolFlags.Value | ts.SymbolFlags.Type | ts.SymbolFlags.Namespace;
+    type Binding = {
+      file: ts.SourceFile;
+      base: string;
+      symbols: Set<ts.Symbol>;
+      captured: boolean;
+      synthetic: boolean;
+    };
+    const bindings = new Map<ts.Symbol, Binding>();
+    const add = (file: ts.SourceFile, symbol: ts.Symbol, base: string) => {
+      const exported = this.checker.getExportSymbolOfSymbol(symbol);
+      let binding = bindings.get(exported);
+      if (!binding) {
+        binding = {
+          file,
+          base,
+          symbols: new Set(),
+          captured: false,
+          synthetic: false,
+        };
+        bindings.set(exported, binding);
+      }
+      binding.symbols.add(symbol);
+      binding.symbols.add(exported);
+      return binding;
+    };
     for (const file of graph.edges.keys()) {
-      for (const symbol of this.checker.getSymbolsInScope(
-        file,
-        ts.SymbolFlags.Value | ts.SymbolFlags.Type | ts.SymbolFlags.Namespace,
-      )) {
+      for (const symbol of this.checker.getSymbolsInScope(file, meaning)) {
         if (
           !(symbol.flags & ts.SymbolFlags.Alias) &&
-          symbol.declarations?.some((d) => d.getSourceFile() === file)
+          symbol.name !== "default" &&
+          symbol.declarations?.some((decl) => decl.getSourceFile() === file)
         )
-          this.names.set(
-            symbol,
-            file === entry || !ts.isExternalModule(file)
-              ? symbol.name
-              : this.unique(symbol.name),
-          );
+          add(file, symbol, symbol.name);
       }
       for (const stmt of file.statements) {
         for (const name of declarationNames(stmt)) {
           const symbol = this.checker.getSymbolAtLocation(name);
-          if (symbol && !this.names.has(symbol))
-            this.names.set(
-              symbol,
-              file === entry || !ts.isExternalModule(file)
-                ? name.text
-                : this.unique(name.text),
-            );
+          if (symbol) add(file, symbol, name.text).base = name.text;
         }
         if (
           ts.isExportAssignment(stmt) ||
@@ -79,17 +93,132 @@ export class SymbolTransformer {
             !stmt.name &&
             ts
               .getModifiers(stmt)
-              ?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword))
+              ?.some((mod) => mod.kind === ts.SyntaxKind.DefaultKeyword))
         ) {
-          const symbol = this.checker.getSymbolAtLocation(file);
+          const module = this.checker.getSymbolAtLocation(file);
           const exported =
-            symbol &&
+            module &&
             this.checker
-              .getExportsOfModule(symbol)
-              .find((s) => s.name === "default");
-          const name = this.unique("default");
-          this.defaults.set(stmt, name);
-          if (exported) this.names.set(exported, name);
+              .getExportsOfModule(module)
+              .find((symbol) => symbol.name === "default");
+          if (exported) {
+            add(file, exported, "defaultExport").synthetic = true;
+            // A default expression is a snapshot, so stop alias resolution at its export symbol.
+            this.names.set(exported, "defaultExport");
+          }
+        }
+      }
+    }
+    const owners = new Map<ts.Symbol, Binding>();
+    for (const binding of bindings.values())
+      for (const symbol of binding.symbols) owners.set(symbol, binding);
+    // Imported aliases may be rewritten to a name shadowed by a parameter or local.
+    // Only rename the target when a reference would actually be captured.
+    for (const file of graph.edges.keys()) {
+      const check = (node: ts.Node) => {
+        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+          return;
+        if (
+          ts.isPropertyAccessExpression(node) ||
+          ts.isElementAccessExpression(node)
+        ) {
+          const member = ts.isPropertyAccessExpression(node)
+            ? node.name
+            : node.argumentExpression;
+          const symbol = this.symbol(member);
+          if (
+            this.checker.getConstantValue(node) !== undefined &&
+            symbol?.declarations?.some(
+              (decl) =>
+                ts.isEnumMember(decl) &&
+                ts
+                  .getModifiers(decl.parent)
+                  ?.some((mod) => mod.kind === ts.SyntaxKind.ConstKeyword),
+            )
+          )
+            return;
+        }
+        const symbol = ts.isShorthandPropertyAssignment(node)
+          ? this.resolveSymbol(
+              this.checker.getShorthandAssignmentValueSymbol(node),
+            )
+          : ts.isIdentifier(node)
+            ? this.symbol(node)
+            : undefined;
+        const binding = symbol && owners.get(symbol);
+        if (binding) {
+          let parent = node.parent;
+          while (parent && ts.isQualifiedName(parent)) parent = parent.parent;
+          const typeReference =
+            parent &&
+            (ts.isTypeReferenceNode(parent) ||
+              (ts.isExpressionWithTypeArguments(parent) &&
+                ts.isHeritageClause(parent.parent) &&
+                ts.isInterfaceDeclaration(parent.parent.parent)));
+          const referenceMeaning =
+            (typeReference ? ts.SymbolFlags.Type : ts.SymbolFlags.Value) |
+            ts.SymbolFlags.Namespace;
+          const visible = this.resolveSymbol(
+            this.checker.resolveName(
+              binding.base,
+              node,
+              referenceMeaning,
+              false,
+            ),
+          );
+          if (visible && owners.get(visible) !== binding)
+            binding.captured = true;
+        }
+        ts.forEachChild(node, check);
+      };
+      check(file);
+    }
+    const occupied = new Set<string>();
+    // Globals also share the flattened script's scope. Ignore members and locals.
+    for (const file of program.getSourceFiles()) {
+      if (ts.isExternalModule(file) || graph.edges.has(file)) continue;
+      for (const symbol of this.checker.getSymbolsInScope(file, meaning))
+        if (
+          symbol.declarations?.some(
+            (decl) =>
+              !ts.isExternalModule(decl.getSourceFile()) &&
+              !graph.edges.has(decl.getSourceFile()),
+          )
+        )
+          occupied.add(symbol.name);
+    }
+    const pinned = (binding: Binding) =>
+      !binding.synthetic &&
+      (binding.file === entry || !ts.isExternalModule(binding.file));
+    const priority = (binding: Binding) =>
+      pinned(binding) ? 0 : binding.synthetic ? 2 : 1;
+    const ordered = [...bindings.values()].sort(
+      (a, b) => priority(a) - priority(b),
+    );
+    for (const binding of ordered) {
+      const name =
+        !pinned(binding) && (occupied.has(binding.base) || binding.captured)
+          ? this.unique(binding.base)
+          : binding.base;
+      occupied.add(name);
+      this.used.add(name);
+      for (const symbol of binding.symbols) this.names.set(symbol, name);
+    }
+    for (const file of graph.edges.keys()) {
+      for (const stmt of file.statements) {
+        if (
+          ts.isExportAssignment(stmt) ||
+          ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) &&
+            !stmt.name &&
+            ts
+              .getModifiers(stmt)
+              ?.some((mod) => mod.kind === ts.SyntaxKind.DefaultKeyword))
+        ) {
+          const module = this.checker.getSymbolAtLocation(file)!;
+          const exported = this.checker
+            .getExportsOfModule(module)
+            .find((symbol) => symbol.name === "default")!;
+          this.defaults.set(stmt, this.names.get(exported)!);
         }
       }
     }

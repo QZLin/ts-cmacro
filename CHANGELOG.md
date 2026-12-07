@@ -4,7 +4,8 @@
 
 - Load explicit tsconfig settings and add CLI `--project`.
 - Resolve side-effect imports and re-exports, including default and star exports.
-- Rename module symbols and preserve live imports and default export snapshots.
+- Preserve original module symbol names when safe; rename only conflicts or captured import references.
+- Preserve live imports and default export snapshots.
 - Erase type-only runtime dependencies according to TypeScript emit rules.
 - Preserve literal whitespace in compact output and validate the generated script.
 - Diagnose runtime cycles and unsupported module constructs explicitly.

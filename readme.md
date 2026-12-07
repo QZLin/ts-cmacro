@@ -133,7 +133,7 @@ function main(config: ClashConfig) {
 1. Parse the TypeScript program using the TypeScript Compiler API
 2. Resolve imports and re-exports using the supplied project configuration
 3. Order runtime dependencies and diagnose cycles
-4. Rename dependency symbols and rewrite imports to preserve live bindings
+4. Preserve symbol names when safe, rename conflicts, and rewrite imports to preserve live bindings
 5. Keep type-only dependencies as ambient declarations, without their side effects
 6. Remove top-level module syntax and print the AST
 7. Type-check the generated script before returning it
@@ -143,21 +143,24 @@ Resulting TypeScript:
 ```ts
 "use strict";
 
-interface __cmacro_1_ClashConfig {
+interface ClashConfig {
   rules?: string[];
 }
 
-function __cmacro_2_buildRules(old: string[]) {
+function buildRules(old: string[]) {
   return ["DOMAIN-SUFFIX,baidu.com,DIRECT", ...old];
 }
 
-function main(config: __cmacro_1_ClashConfig) {
-  config.rules = __cmacro_2_buildRules(config.rules ?? []);
+function main(config: ClashConfig) {
+  config.rules = buildRules(config.rules ?? []);
   return config;
 }
 ```
 
-Generated names are deterministic; their numeric suffixes depend on the module graph.
+Original declaration names are preserved unless they would collide in the flattened
+script or capture a rewritten import reference. Only conflicting dependency bindings
+receive a deterministic `__cmacro_<number>_<name>` prefix. Anonymous default exports
+and default expression snapshots use `defaultExport` when that name is available.
 
 Then transpile to JavaScript using your preferred tool:
 
@@ -252,7 +255,7 @@ The runtime gets none of the complexity.
 
 The implementation supports named/default imports and exports, side-effect imports,
 re-exports and export stars, local type imports (including `.d.ts` files), symbol
-renaming, and live import aliases. Entry declarations keep their authored names so
+renaming when required, and live import aliases. Entry declarations keep their authored names so
 host runtimes can call `main`.
 
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict

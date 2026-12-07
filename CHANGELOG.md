@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use stable short hash prefixes for conflicting symbols, with collision retries.
+
 - Load explicit tsconfig settings and add CLI `--project`.
 - Resolve side-effect imports and re-exports, including default and star exports.
 - Preserve original module symbol names when safe; rename only conflicts or captured import references.

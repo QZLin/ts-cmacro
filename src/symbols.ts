@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
 import ts from "typescript";
 import { ModuleGraph } from "./graph.js";
 
@@ -30,7 +32,6 @@ export class SymbolTransformer {
   private names = new Map<ts.Symbol, string>();
   private defaults = new Map<ts.Statement, string>();
   private used = new Set<string>();
-  private serial = 0;
 
   constructor(
     private program: ts.Program,
@@ -198,7 +199,7 @@ export class SymbolTransformer {
     for (const binding of ordered) {
       const name =
         !pinned(binding) && (occupied.has(binding.base) || binding.captured)
-          ? this.unique(binding.base)
+          ? this.unique(binding.file, binding.base, binding.synthetic)
           : binding.base;
       occupied.add(name);
       this.used.add(name);
@@ -224,10 +225,19 @@ export class SymbolTransformer {
     }
   }
 
-  private unique(base: string) {
+  private unique(file: ts.SourceFile, base: string, synthetic: boolean) {
+    const modulePath = path
+      .relative(path.dirname(this.entry.fileName), file.fileName)
+      .split(path.sep)
+      .join("/");
+    let attempt = 0;
     let name: string;
     do {
-      name = `__cmacro_${++this.serial}_${base}`;
+      const hash = createHash("sha256")
+        .update(JSON.stringify([modulePath, base, synthetic, attempt++]))
+        .digest("hex")
+        .slice(0, 8);
+      name = `__${hash}_${base}`;
     } while (this.used.has(name));
     this.used.add(name);
     return name;

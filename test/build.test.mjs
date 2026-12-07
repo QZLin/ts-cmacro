@@ -467,7 +467,7 @@ test("unique module declarations retain their names without generated prefixes",
     "main.ts":
       'import type {Shape} from "./types"; import {counter as value, increment} from "./a"; import {Model} from "./b"; export function main(){increment();const obj: Shape = {value};return [obj.value,new Model().value]}',
   });
-  assert.doesNotMatch(code, /__cmacro_/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_/);
   for (const name of [
     "Shape",
     "counter",
@@ -487,8 +487,8 @@ test("only conflicting declarations are prefixed, with entry names taking priori
       'import {first} from "./a"; import {second} from "./b"; const state = 3; export function main(){return [first(),second(),state]}',
   });
   assert.match(code, /const state = 3/);
-  assert.equal((code.match(/const __cmacro_\d+_state/g) ?? []).length, 2);
-  assert.doesNotMatch(code, /__cmacro_\d+_(first|second|main)/);
+  assert.equal((code.match(/const __[0-9a-f]{8}_state/g) ?? []).length, 2);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_(first|second|main)/);
 });
 
 test("import aliases cannot be captured by parameters or object shorthand locals", () => {
@@ -497,8 +497,8 @@ test("import aliases cannot be captured by parameters or object shorthand locals
     "main.ts":
       'import {value as current, increment} from "./a"; function read(value: number){increment();return {current,value}} export function main(){return read(9)}',
   });
-  assert.match(code, /let __cmacro_\d+_value = 1/);
-  assert.doesNotMatch(code, /__cmacro_\d+_increment/);
+  assert.match(code, /let __[0-9a-f]{8}_value = 1/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_increment/);
 });
 
 test("unrelated nested locals do not force declaration prefixes", () => {
@@ -507,7 +507,7 @@ test("unrelated nested locals do not force declaration prefixes", () => {
     "main.ts":
       'import {read} from "./a"; function other(value: number){return value} export function main(){return [read(),other(9)]}',
   });
-  assert.doesNotMatch(code, /__cmacro_/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_/);
 });
 
 test("a generated default binding uses a readable name when unambiguous", () => {
@@ -516,7 +516,7 @@ test("a generated default binding uses a readable name when unambiguous", () => 
     "main.ts": 'import run from "./a"; export function main(){return run()}',
   });
   assert.match(code, /function defaultExport\(/);
-  assert.doesNotMatch(code, /__cmacro_/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_/);
 });
 
 test("global declarations that would collide are still avoided", () => {
@@ -525,7 +525,7 @@ test("global declarations that would collide are still avoided", () => {
     "main.ts":
       'import {Array as value} from "./a"; export function main(){return [value,Array.isArray([])]}',
   });
-  assert.match(code, /const __cmacro_\d+_Array = 3/);
+  assert.match(code, /const __[0-9a-f]{8}_Array = 3/);
 });
 
 test("erased type parameters do not capture imported constructor calls", () => {
@@ -534,7 +534,7 @@ test("erased type parameters do not capture imported constructor calls", () => {
     "main.ts":
       'import {Model as Constructor} from "./a"; function create<Model>(){return new Constructor().value} export function main(){return create<number>()}',
   });
-  assert.doesNotMatch(code, /__cmacro_/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_/);
 });
 
 test("inlined const enum accesses do not require renaming for local shadows", () => {
@@ -543,7 +543,7 @@ test("inlined const enum accesses do not require renaming for local shadows", ()
     "main.ts":
       'import {E as Constants} from "./a"; function read(E: number){return [Constants.Value,E]} export function main(){return read(9)}',
   });
-  assert.doesNotMatch(code, /__cmacro_/);
+  assert.doesNotMatch(code, /__[0-9a-f]{8}_/);
 });
 
 test("synthetic default bindings give priority to authored names, including in the entry", () => {
@@ -560,6 +560,63 @@ test("synthetic default bindings give priority to authored names, including in t
   ]) {
     const code = differential(files);
     assert.match(code, /const defaultExport = 3/);
-    assert.match(code, /const __cmacro_\d+_defaultExport = defaultExport/);
+    assert.match(code, /const __[0-9a-f]{8}_defaultExport = defaultExport/);
+  }
+});
+
+test("conflicting symbol hashes remain stable across rebuilds, relocation and unrelated imports", () => {
+  const files = {
+    "a.ts": "export const state = 1;",
+    "main.ts":
+      'import {state as value} from "./a"; const state = 3; export function main(){return [value,state]}',
+  };
+  const first = fixture(files);
+  const relocated = fixture(files);
+  try {
+    const code = build(first);
+    assert.equal(build(first), code);
+    assert.equal(build(relocated), code);
+    const name = code.match(/const (__[0-9a-f]{8}_state) = 1/)[1];
+    assert.deepEqual(executeFlat(code), [1, 3]);
+    fs.writeFileSync(
+      path.join(first.dir, "other.ts"),
+      "export const other = 4;",
+    );
+    fs.writeFileSync(
+      first.entry,
+      'import {other} from "./other"; ' +
+        files["main.ts"].replace(
+          "return [value,state]",
+          "return [value,state,other]",
+        ),
+    );
+    const extended = build(first);
+    assert.ok(extended.includes(`const ${name} = 1`));
+    assert.deepEqual(executeFlat(extended), [1, 3, 4]);
+  } finally {
+    fs.rmSync(first.dir, { recursive: true, force: true });
+    fs.rmSync(relocated.dir, { recursive: true, force: true });
+  }
+});
+
+test("hash naming retries when an authored identifier already occupies the generated name", () => {
+  const f = fixture({
+    "a.ts": "export const state = 1;",
+    "main.ts":
+      'import {state as value} from "./a"; const state = 3; export function main(){return [value,state]}',
+  });
+  try {
+    const original = build(f).match(/const (__[0-9a-f]{8}_state) = 1/)[1];
+    fs.writeFileSync(
+      f.entry,
+      `import {state as value} from "./a"; const state = 3; const ${original} = 9; export function main(){return [value,state,${original}]}`,
+    );
+    const code = build(f);
+    const replacement = code.match(/const (__[0-9a-f]{8}_state) = 1/)[1];
+    assert.notEqual(replacement, original);
+    assert.ok(code.includes(`const ${original} = 9`));
+    assert.deepEqual(executeFlat(code), [1, 3, 9]);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });

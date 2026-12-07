@@ -159,7 +159,10 @@ function main(config: ClashConfig) {
 
 Original declaration names are preserved unless they would collide in the flattened
 script or capture a rewritten import reference. Only conflicting dependency bindings
-receive a deterministic `__cmacro_<number>_<name>` prefix. Anonymous default exports
+receive a stable `__<8-character hex hash>_<name>` name, for example
+`__a3f91c2d_state`. The hash uses the module path relative to the entry directory,
+the symbol name, and its binding kind; moving the whole project keeps these names
+unchanged. If a generated name is already taken, the tool retries with another hash. Anonymous default exports
 and default expression snapshots use `defaultExport` when that name is available.
 
 Then transpile to JavaScript using your preferred tool:

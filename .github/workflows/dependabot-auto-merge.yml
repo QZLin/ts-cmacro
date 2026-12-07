@@ -20,6 +20,9 @@ jobs:
       # No checkout: never execute code from the dependency PR with write access.
       - uses: actions/github-script@v9
         with:
+          # Concurrent dependency merges can briefly change the base branch.
+          retries: 3
+          retry-exempt-status-codes: 400,401,403,404,405,422
           script: |
             const { owner, repo } = context.repo;
             const run = context.payload.workflow_run;

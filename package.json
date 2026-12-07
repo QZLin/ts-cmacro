@@ -1,9 +1,12 @@
 {
   "name": "@qzlin/ts-cmacro",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Type-checked macro-expanded scripting for hostile JavaScript runtimes - flatten TypeScript modules into a single file",
   "author": "QZLin <qzlin01@163.com>",
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "bin": {
     "ts-cmacro": "dist/cli.js"
   },

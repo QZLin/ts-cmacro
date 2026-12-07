@@ -1,0 +1,64 @@
+name: Auto-merge Dependabot Actions updates
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout: never execute code from the dependency PR with write access.
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const candidates = await github.paginate(
+              github.rest.repos.listPullRequestsAssociatedWithCommit,
+              { owner, repo, commit_sha: run.head_sha, per_page: 100 }
+            );
+
+            for (const candidate of candidates) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner, repo, pull_number: candidate.number
+              });
+              if (
+                pr.state !== 'open' || pr.draft ||
+                pr.user.login !== 'dependabot[bot]' ||
+                pr.head.repo?.full_name !== `${owner}/${repo}` ||
+                !pr.head.ref.startsWith('dependabot/github_actions/') ||
+                pr.base.ref !== context.payload.repository.default_branch ||
+                pr.head.sha !== run.head_sha
+              ) continue;
+
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: pr.number, per_page: 100
+              });
+              if (!files.length || !files.every(file =>
+                /^\.github\/workflows\/[^/]+\.ya?ml$/.test(file.filename) &&
+                file.status === 'modified'
+              )) {
+                core.info(`Skipping #${pr.number}: changes extend beyond existing workflows.`);
+                continue;
+              }
+
+              const { data: result } = await github.rest.pulls.merge({
+                owner, repo, pull_number: pr.number,
+                sha: run.head_sha, merge_method: 'squash'
+              });
+              if (!result.merged) {
+                core.setFailed(`Could not merge #${pr.number}: ${result.message}`);
+              } else {
+                core.info(`Merged #${pr.number} after Tests passed: ${result.sha}`);
+              }
+            }

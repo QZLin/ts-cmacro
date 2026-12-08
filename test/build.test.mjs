@@ -620,3 +620,73 @@ test("hash naming retries when an authored identifier already occupies the gener
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
+
+test("source maps locate dependency and entry statements in both separator modes", async () => {
+  const { SourceMap } = await import("node:module");
+  const f = fixture({
+    "lib.ts": 'export const value = 7;\nexport function helper() {\n  return value;\n}',
+    "main.ts": 'import { helper } from "./lib";\nexport function main() {\n  return helper();\n}',
+  });
+  try {
+    for (const compact of [false, true]) {
+      const output = path.join(f.dir, "dist", "script space.ts");
+      const result = build({ ...f, output, compact, sourceMap: "external" });
+      const payload = JSON.parse(result.map);
+      assert.equal(payload.version, 3);
+      assert.equal(payload.file, "script space.ts");
+      assert.deepEqual(payload.sources, ["../lib.ts", "../main.ts"]);
+      assert.equal(payload.sourcesContent[0], fs.readFileSync(path.join(f.dir, "lib.ts"), "utf8"));
+      const map = new SourceMap(payload);
+      for (const name of ["helper", "main"]) {
+        const line = result.code.split("\n").findIndex((line) => line.startsWith(`function ${name}(`));
+        const location = map.findEntry(line, 0);
+        assert.equal(location.originalSource, name === "helper" ? "../lib.ts" : "../main.ts");
+        assert.equal(location.originalLine, 1);
+      }
+      assert.match(result.code, /sourceMappingURL=script%20space.ts.map/);
+      const inline = build({ ...f, output, compact, sourceMap: "inline" });
+      assert.equal(Buffer.from(inline.split("base64,")[1].trim(), "base64").toString(), result.map);
+      assert.equal(executeFlat(inline), 7);
+      assert.doesNotMatch(build(f), /sourceMappingURL/);
+    }
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("CLI writes external maps and supports inline stdout", () => {
+  const f = fixture({ "main.ts": 'export const value = 1;' });
+  try {
+    const output = path.join(f.dir, "script.ts");
+    execFileSync(process.execPath, ["dist/cli.js", f.entry, "-p", f.tsconfig, "-o", output, "--source-map", "external"]);
+    assert.match(fs.readFileSync(output, "utf8"), /sourceMappingURL=script.ts.map/);
+    assert.equal(JSON.parse(fs.readFileSync(output + ".map", "utf8")).version, 3);
+    const inline = execFileSync(process.execPath, ["dist/cli.js", f.entry, "-p", f.tsconfig, "--source-map", "inline"], { encoding: "utf8" });
+    assert.match(inline, /sourceMappingURL=data:application\/json/);
+    const missingOutput = spawnSync(process.execPath, ["dist/cli.js", f.entry, "--source-map", "external"], { encoding: "utf8" });
+    assert.notEqual(missingOutput.status, 0);
+    assert.match(missingOutput.stderr, /requires --output/);
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("source maps preserve renamed statement origins and leave synthetic declarations unmapped", async () => {
+  const { SourceMap } = await import("node:module");
+  const f = fixture({
+    "types.ts": 'export const shape = { count: 1 };',
+    "lib.ts": 'const value = 7;\nexport function helper() { return value; }',
+    "main.ts": 'import type { shape } from "./types";\nimport { helper } from "./lib";\nconst value = 2;\nexport function main(): typeof shape { return { count: helper() + value }; }',
+  });
+  try {
+    const { code, map } = build({ ...f, sourceMap: "external" });
+    const consumer = new SourceMap(JSON.parse(map));
+    const lines = code.split("\n");
+    const renamed = lines.findIndex((line) => /const __[a-f0-9]+_value = 7/.test(line));
+    assert.ok(renamed >= 0);
+    const location = consumer.findEntry(renamed, 0);
+    assert.equal(location.originalSource, "lib.ts");
+    assert.equal(location.originalLine, 0);
+    assert.equal(consumer.findEntry(0, 0).originalSource, undefined);
+    const synthetic = lines.findIndex((line) => line.startsWith("declare const shape"));
+    assert.ok(synthetic >= 0);
+    assert.equal(consumer.findEntry(synthetic, 0).originalSource, undefined);
+    assert.deepEqual(executeFlat(code), { count: 9 });
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});

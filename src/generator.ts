@@ -1,6 +1,7 @@
 import path from "node:path";
 import ts from "typescript";
-import type { BuildOptions } from "./index.js";
+import { createSourceMap } from "./source-map.js";
+import type { BuildOptions, BuildResult } from "./index.js";
 import { diagnostics, load } from "./program.js";
 import { ModuleGraph } from "./graph.js";
 import { SymbolTransformer, declarationNames } from "./symbols.js";
@@ -48,7 +49,7 @@ export function generate(
   loaded: ReturnType<typeof load>,
   graph: ModuleGraph,
   options: BuildOptions,
-): string {
+): string | BuildResult {
   const { program, host, compilerOptions, file } = loaded;
   const transformer = new SymbolTransformer(program, graph, file);
   const printer = ts.createPrinter({
@@ -62,13 +63,16 @@ export function generate(
     file: f,
     source: transformer.transform(f),
   }));
-  const print = (source: ts.SourceFile) =>
-    Array.from(source.statements, (stmt) =>
-      printer.printNode(ts.EmitHint.Unspecified, stmt, source),
-    ).join(options.compact ? "\n" : "\n\n");
-  let code = transformed
-    .map(({ source }) => print(source))
-    .join(options.compact ? "\n" : "\n\n");
+  type Chunk = { text: string; source?: ts.SourceFile; node?: ts.Node };
+  const chunksFor = (source: ts.SourceFile, original: ts.SourceFile): Chunk[] =>
+    Array.from(source.statements, (node) => ({
+      text: printer.printNode(ts.EmitHint.Unspecified, node, source),
+      source: original,
+      node: ts.getOriginalNode(node),
+    }));
+  const separator = options.compact ? "\n" : "\n\n";
+  let chunks = transformed.flatMap((t) => chunksFor(t.source, t.file));
+  let code = chunks.map((c) => c.text).join(separator);
   // Type-only modules contribute declarations, never initialization or side effects.
   if (files.some((f) => !graph.runtime.has(f))) {
     const intermediate = outputProgram(code, compilerOptions, file.fileName);
@@ -142,19 +146,22 @@ export function generate(
         ),
       );
     }
-    code = typeStatements
-      .map((stmt) =>
-        printer.printNode(ts.EmitHint.Unspecified, stmt, declarationFile),
-      )
-      .concat(
-        transformed
-          .filter((t) => graph.runtime.has(t.file))
-          .map((t) => print(t.source)),
-      )
-      .join(options.compact ? "\n" : "\n\n");
+    chunks = typeStatements
+      .map((stmt): Chunk => ({
+        text: printer.printNode(ts.EmitHint.Unspecified, stmt, declarationFile),
+      }))
+      .concat(transformed.filter((t) => graph.runtime.has(t.file))
+        .flatMap((t) => chunksFor(t.source, t.file)));
+    code = chunks.map((c) => c.text).join(separator);
   }
   code = '"use strict";\n' + code;
   const output = outputProgram(code, compilerOptions, file.fileName);
   diagnostics(output.program, output.host);
-  return code;
+  if (!options.sourceMap) return code;
+  const map = createSourceMap(chunks, separator, options.output, file.fileName);
+  if (options.sourceMap === "inline")
+    return code + "\n//# sourceMappingURL=data:application/json;charset=utf-8;base64," +
+      Buffer.from(map).toString("base64") + "\n";
+  const filename = path.basename(options.output ?? "output.ts") + ".map";
+  return { code: code + "\n//# sourceMappingURL=" + encodeURIComponent(filename) + "\n", map };
 }

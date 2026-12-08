@@ -42,6 +42,12 @@ ts-cmacro src/main.ts -o dist/script.ts -c
 # Use project compiler settings, including paths and lib
 ts-cmacro src/main.ts -p tsconfig.json -o dist/script.ts
 
+# Inline source map (also works with stdout)
+ts-cmacro src/main.ts -o dist/script.ts --source-map inline
+
+# External source map: writes dist/script.ts.map
+ts-cmacro src/main.ts -o dist/script.ts --source-map external
+
 # Output to stdout
 ts-cmacro src/main.ts
 
@@ -62,6 +68,34 @@ const code = build({
 
 console.log(code);
 ```
+
+### Source maps
+
+Source maps are opt-in and describe the generated **TypeScript**, with original
+source contents embedded. Mappings have statement-level precision: each line of
+an authored statement points to that statement's original start. Synthetic
+statements (including type-only ambient declarations), the strict-mode directive,
+and blank separators are unmapped. Renamed bindings still point to their authored
+statement. These maps do not describe JavaScript produced by a later transpiler;
+that step needs to compose its own map with this one.
+
+`build({ entry, sourceMap: "inline", output: "dist/script.ts" })` returns a string
+with a base64 map. External mode returns `{ code, map }`; the caller writes both:
+
+```typescript
+import fs from "node:fs";
+import { build } from "@qzlin/ts-cmacro";
+
+const output = "dist/script.ts";
+const { code, map } = build({ entry: "src/main.ts", output, sourceMap: "external" });
+fs.writeFileSync(output, code);
+fs.writeFileSync(output + ".map", map);
+```
+
+`output` determines relative source paths and the map filename. If omitted by an
+API caller, paths are relative to the entry directory and the filename defaults
+to `output.ts`. The CLI requires `--output` for external mode. Source-map mode
+is controlled by this option, independently of `tsconfig` emit settings.
 
 ---
 

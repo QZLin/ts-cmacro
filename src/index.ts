@@ -6,10 +6,22 @@ export interface BuildOptions {
   entry: string;
   tsconfig?: string;
   compact?: boolean;
+  sourceMap?: false | "inline" | "external";
+  /** Output path, used to resolve source paths and the external map URL. */
+  output?: string;
+}
+
+export interface BuildResult {
+  code: string;
+  /** JSON-encoded Source Map v3. */
+  map: string;
 }
 
 /** Flatten local TypeScript modules to a checked script, without runtime wrappers. */
-export function build(options: BuildOptions): string {
+export function build(options: BuildOptions & { sourceMap: "external" }): BuildResult;
+export function build(options: BuildOptions & { sourceMap?: false | "inline" }): string;
+export function build(options: BuildOptions): string | BuildResult;
+export function build(options: BuildOptions): string | BuildResult {
   const loaded = load(options);
   const graph = new ModuleGraph(
     loaded.program,

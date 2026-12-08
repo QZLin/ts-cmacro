@@ -72,11 +72,12 @@ console.log(code);
 ### Source maps
 
 Source maps are opt-in and describe the generated **TypeScript**, with original
-source contents embedded. Mappings have statement-level precision: each line of
-an authored statement points to that statement's original start. Synthetic
-statements (including type-only ambient declarations), the strict-mode directive,
-and blank separators are unmapped. Renamed bindings still point to their authored
-statement. These maps do not describe JavaScript produced by a later transpiler;
+source contents embedded. Mappings track AST node boundaries with line and column
+precision, including expressions and identifiers inside multiline statements.
+Origin metadata survives renaming and expression rewrites; renamed identifiers
+retain their authored locations and names in the map. Synthetic statements
+(including type-only ambient declarations), the strict-mode directive, and blank
+separators are unmapped. These maps do not describe JavaScript produced by a later transpiler;
 that step needs to compose its own map with this one.
 
 `build({ entry, sourceMap: "inline", output: "dist/script.ts" })` returns a string

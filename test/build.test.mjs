@@ -690,3 +690,43 @@ test("source maps preserve renamed statement origins and leave synthetic declara
     assert.deepEqual(executeFlat(code), { count: 9 });
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
+
+test("node mappings retain exact identifier origins inside multiline functions and rewrites", async () => {
+  const { SourceMap } = await import("node:module");
+  const files = {
+    "lib.ts": 'export const value = 7;\nexport const enum Flag { Negative = -2 }\nexport default value + 1;',
+    "main.ts": 'import snapshot, { value as imported, Flag } from "./lib";\nconst value = 3;\nexport function main() {\n  const object = { imported };\n  return [imported + value, object.imported, Flag.Negative, snapshot];\n}',
+  };
+  const f = fixture(files);
+  try {
+    for (const compact of [false, true]) {
+      const { code, map } = build({ ...f, compact, sourceMap: "external" });
+      assert.equal(code.split("\n//# sourceMappingURL=")[0], build({ ...f, compact }));
+      const payload = JSON.parse(map);
+      const consumer = new SourceMap(payload);
+      const renamed = code.match(/const (__[a-f0-9]+_value) = 7/)[1];
+      const check = (generatedText, generatedToken, source, authoredToken, authoredLine) => {
+        const lines = code.split("\n");
+        const line = lines.findIndex((line) => line.includes(generatedText));
+        assert.ok(line >= 0, generatedText);
+        const column = lines[line].indexOf(generatedToken, lines[line].indexOf(generatedText));
+        const location = consumer.findEntry(line, column);
+        assert.equal(location.originalSource, source);
+        assert.equal(location.originalLine, authoredLine);
+        assert.equal(location.originalColumn, files[source].split("\n")[authoredLine].indexOf(authoredToken));
+        return location;
+      };
+      const location = check(`return [${renamed}`, renamed, "main.ts", "imported", 4);
+      assert.equal(location.name, "imported");
+      check(`imported: ${renamed}`, renamed, "main.ts", "imported", 3);
+      check("-2,", "-2", "main.ts", "Flag.Negative", 4);
+      check("const defaultExport =", renamed, "lib.ts", "value", 2);
+      assert.ok(payload.names.includes("imported"));
+      assert.deepEqual(executeFlat(code), [10, 7, -2, 8]);
+      const lines = code.split("\n");
+      for (let line = 0; line < lines.length; line++) {
+        if (!lines[line].trim()) assert.equal(consumer.findEntry(line, 0).originalSource, undefined);
+      }
+    }
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});

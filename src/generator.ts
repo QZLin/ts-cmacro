@@ -1,6 +1,6 @@
 import path from "node:path";
 import ts from "typescript";
-import { createSourceMap } from "./source-map.js";
+import { createSourceMap, printMappedNode, type MappedChunk } from "./source-map.js";
 import type { BuildOptions, BuildResult } from "./index.js";
 import { diagnostics, load } from "./program.js";
 import { ModuleGraph } from "./graph.js";
@@ -63,15 +63,13 @@ export function generate(
     file: f,
     source: transformer.transform(f),
   }));
-  type Chunk = { text: string; source?: ts.SourceFile; node?: ts.Node };
-  const chunksFor = (source: ts.SourceFile, original: ts.SourceFile): Chunk[] =>
-    Array.from(source.statements, (node) => ({
-      text: printer.printNode(ts.EmitHint.Unspecified, node, source),
-      source: original,
-      node: ts.getOriginalNode(node),
-    }));
+  type Chunk = MappedChunk;
+  const chunksFor = (source: ts.SourceFile): Chunk[] =>
+    Array.from(source.statements, (node) => options.sourceMap
+      ? printMappedNode(node, source, transformer.origins)
+      : { text: printer.printNode(ts.EmitHint.Unspecified, node, source), mappings: [] });
   const separator = options.compact ? "\n" : "\n\n";
-  let chunks = transformed.flatMap((t) => chunksFor(t.source, t.file));
+  let chunks = transformed.flatMap((t) => chunksFor(t.source));
   let code = chunks.map((c) => c.text).join(separator);
   // Type-only modules contribute declarations, never initialization or side effects.
   if (files.some((f) => !graph.runtime.has(f))) {
@@ -149,9 +147,10 @@ export function generate(
     chunks = typeStatements
       .map((stmt): Chunk => ({
         text: printer.printNode(ts.EmitHint.Unspecified, stmt, declarationFile),
+        mappings: [],
       }))
       .concat(transformed.filter((t) => graph.runtime.has(t.file))
-        .flatMap((t) => chunksFor(t.source, t.file)));
+        .flatMap((t) => chunksFor(t.source)));
     code = chunks.map((c) => c.text).join(separator);
   }
   code = '"use strict";\n' + code;

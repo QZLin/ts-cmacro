@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import ts from "typescript";
+import { NodeOrigins } from "./origin.js";
 import { ModuleGraph } from "./graph.js";
 
 export function declarationNames(stmt: ts.Statement): ts.Identifier[] {
@@ -28,6 +29,7 @@ export function declarationNames(stmt: ts.Statement): ts.Identifier[] {
 }
 
 export class SymbolTransformer {
+  readonly origins = new NodeOrigins();
   private checker: ts.TypeChecker;
   private names = new Map<ts.Symbol, string>();
   private defaults = new Map<ts.Statement, string>();
@@ -304,10 +306,22 @@ export class SymbolTransformer {
   }
 
   transform(file: ts.SourceFile): ts.SourceFile {
+    this.origins.register(file);
     const result = ts.transform(file, [
       (context) => {
         const f = context.factory;
+        const identifier = (name: string, original: ts.Node) => {
+          const replacement = f.createIdentifier(name);
+          this.origins.inherit(replacement, original);
+          return replacement;
+        };
         const visit: ts.Visitor = (node) => {
+          const replacement = rewrite(node);
+          if (replacement && !Array.isArray(replacement))
+            this.origins.inherit(replacement as ts.Node, node);
+          return replacement;
+        };
+        const rewrite: ts.Visitor = (node) => {
           if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
             return undefined;
           if (ts.isExportAssignment(node))
@@ -335,14 +349,14 @@ export class SymbolTransformer {
                 node.name,
                 node.objectAssignmentInitializer
                   ? f.createBinaryExpression(
-                      f.createIdentifier(name),
+                      identifier(name, node.name),
                       ts.SyntaxKind.EqualsToken,
                       ts.visitNode(
                         node.objectAssignmentInitializer,
                         visit,
                       ) as ts.Expression,
                     )
-                  : f.createIdentifier(name),
+                  : identifier(name, node.name),
               );
           }
           if (
@@ -359,7 +373,7 @@ export class SymbolTransformer {
                 node,
                 node.dotDotDotToken,
                 node.name,
-                f.createIdentifier(name),
+                identifier(name, node.name),
                 ts.visitNode(node.initializer, visit) as
                   | ts.Expression
                   | undefined,

@@ -1,14 +1,14 @@
-import * as ts from "./typescript.js";
+import ts from "typescript";
 
 /** Ambient context is inherited, including dotted namespaces and .d.ts files. */
 export function validateModules(source: ts.SourceFile): void {
   const visit = (node: ts.Node, ambient: boolean) => {
     ambient =
       ambient ||
-      !!(node.flags & ts.NodeFlags.Ambient) ||
-      !!ts
-        .getModifiers(node)
-        ?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword);
+      (ts.canHaveModifiers(node) &&
+        !!ts
+          .getModifiers(node)
+          ?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword));
     if (ts.isModuleDeclaration(node) && !ambient) {
       const location = source.getLineAndCharacterOfPosition(
         node.getStart(source),

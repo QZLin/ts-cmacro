@@ -1,6 +1,6 @@
 import path from "node:path";
-import * as ts from "./typescript.js";
-import { NativeProgram, parseSource } from "./program.js";
+import ts from "typescript";
+import { CompilerProgram, parseSource } from "./program.js";
 import { NodeOrigins, type OriginMetadata } from "./origin.js";
 
 const alphabet =
@@ -27,14 +27,14 @@ export interface MappedChunk {
   mappings: NodeMapping[];
 }
 
-/** Match the transformed tree to the native printer's parsed output tree. */
+/** Match the transformed tree to the TypeScript printer's parsed output tree. */
 export function printMappedNode(
   node: ts.Node,
   source: ts.SourceFile,
   origins: NodeOrigins,
-  program: NativeProgram,
+  program: CompilerProgram,
 ): MappedChunk {
-  const text = program.printNode(node);
+  const text = program.printNode(node, source);
   const printed = parseSource("__cmacro_mapping__.ts", text);
   const mappings: NodeMapping[] = [];
   const children = (node: ts.Node) => {

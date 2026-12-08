@@ -5,8 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { execFileSync, spawnSync } from "node:child_process";
-import * as ts from "../dist/typescript.js";
-import { NativeProgram } from "../dist/program.js";
+import ts from "typescript";
 import { build } from "../dist/index.js";
 
 function fixture(files, config = {}) {
@@ -32,28 +31,31 @@ function fixture(files, config = {}) {
 }
 
 function executeFlat(code) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmacro-execute-"));
-  let js;
-  try {
-    const entry = path.join(dir, "main.ts");
-    fs.writeFileSync(entry, code + "\n globalThis.result = main();");
-    const program = new NativeProgram(entry, { target: ts.ScriptTarget.ES2020, types: [] });
-    try { js = program.emit({ noEmit: false, noEmitOnError: false }).get(entry.replace(/\.ts$/, ".js")); }
-    finally { program.close(); }
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const { outputText } = ts.transpileModule(
+    code + "\n globalThis.result = main();",
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2020,
+        module: ts.ModuleKind.None,
+      },
+    },
+  );
   const context = vm.createContext({});
-  vm.runInContext(js, context);
+  vm.runInContext(outputText, context);
   return JSON.parse(JSON.stringify(context.result));
 }
 
 function executeModules(dir) {
   const cache = new Map();
   const context = vm.createContext({});
-  const program = new NativeProgram(path.join(dir, "main.ts"), {
-    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, types: [], strict: true,
+  const program = ts.createProgram([path.join(dir, "main.ts")], {
+    target: ts.ScriptTarget.ES2020,
+    module: ts.ModuleKind.CommonJS,
+    types: [],
+    strict: true,
   });
-  let emitted;
-  try { emitted = program.emit({ noEmit: false }); } finally { program.close(); }
+  const emitted = new Map();
+  program.emit(undefined, (filename, code) => emitted.set(filename, code));
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename).exports;
     const module = { exports: {} };
@@ -623,8 +625,10 @@ test("hash naming retries when an authored identifier already occupies the gener
 test("source maps locate dependency and entry statements in both separator modes", async () => {
   const { SourceMap } = await import("node:module");
   const f = fixture({
-    "lib.ts": 'export const value = 7;\nexport function helper() {\n  return value;\n}',
-    "main.ts": 'import { helper } from "./lib";\nexport function main() {\n  return helper();\n}',
+    "lib.ts":
+      "export const value = 7;\nexport function helper() {\n  return value;\n}",
+    "main.ts":
+      'import { helper } from "./lib";\nexport function main() {\n  return helper();\n}',
   });
   try {
     for (const compact of [false, true]) {
@@ -634,88 +638,156 @@ test("source maps locate dependency and entry statements in both separator modes
       assert.equal(payload.version, 3);
       assert.equal(payload.file, "script space.ts");
       assert.deepEqual(payload.sources, ["../lib.ts", "../main.ts"]);
-      assert.equal(payload.sourcesContent[0], fs.readFileSync(path.join(f.dir, "lib.ts"), "utf8"));
+      assert.equal(
+        payload.sourcesContent[0],
+        fs.readFileSync(path.join(f.dir, "lib.ts"), "utf8"),
+      );
       const map = new SourceMap(payload);
       for (const name of ["helper", "main"]) {
-        const line = result.code.split("\n").findIndex((line) => line.startsWith(`function ${name}(`));
+        const line = result.code
+          .split("\n")
+          .findIndex((line) => line.startsWith(`function ${name}(`));
         const location = map.findEntry(line, 0);
-        assert.equal(location.originalSource, name === "helper" ? "../lib.ts" : "../main.ts");
+        assert.equal(
+          location.originalSource,
+          name === "helper" ? "../lib.ts" : "../main.ts",
+        );
         assert.equal(location.originalLine, 1);
       }
       assert.match(result.code, /sourceMappingURL=script%20space.ts.map/);
       const inline = build({ ...f, output, compact, sourceMap: "inline" });
-      assert.equal(Buffer.from(inline.split("base64,")[1].trim(), "base64").toString(), result.map);
+      assert.equal(
+        Buffer.from(inline.split("base64,")[1].trim(), "base64").toString(),
+        result.map,
+      );
       assert.equal(executeFlat(inline), 7);
       assert.doesNotMatch(build(f), /sourceMappingURL/);
     }
-  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI writes external maps and supports inline stdout", () => {
-  const f = fixture({ "main.ts": 'export const value = 1;' });
+  const f = fixture({ "main.ts": "export const value = 1;" });
   try {
     const output = path.join(f.dir, "script.ts");
-    execFileSync(process.execPath, ["dist/cli.js", f.entry, "-p", f.tsconfig, "-o", output, "--source-map", "external"]);
-    assert.match(fs.readFileSync(output, "utf8"), /sourceMappingURL=script.ts.map/);
-    assert.equal(JSON.parse(fs.readFileSync(output + ".map", "utf8")).version, 3);
-    const inline = execFileSync(process.execPath, ["dist/cli.js", f.entry, "-p", f.tsconfig, "--source-map", "inline"], { encoding: "utf8" });
+    execFileSync(process.execPath, [
+      "dist/cli.js",
+      f.entry,
+      "-p",
+      f.tsconfig,
+      "-o",
+      output,
+      "--source-map",
+      "external",
+    ]);
+    assert.match(
+      fs.readFileSync(output, "utf8"),
+      /sourceMappingURL=script.ts.map/,
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(output + ".map", "utf8")).version,
+      3,
+    );
+    const inline = execFileSync(
+      process.execPath,
+      ["dist/cli.js", f.entry, "-p", f.tsconfig, "--source-map", "inline"],
+      { encoding: "utf8" },
+    );
     assert.match(inline, /sourceMappingURL=data:application\/json/);
-    const missingOutput = spawnSync(process.execPath, ["dist/cli.js", f.entry, "--source-map", "external"], { encoding: "utf8" });
+    const missingOutput = spawnSync(
+      process.execPath,
+      ["dist/cli.js", f.entry, "--source-map", "external"],
+      { encoding: "utf8" },
+    );
     assert.notEqual(missingOutput.status, 0);
     assert.match(missingOutput.stderr, /requires --output/);
-  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });
 
 test("source maps preserve renamed statement origins and leave synthetic declarations unmapped", async () => {
   const { SourceMap } = await import("node:module");
   const f = fixture({
-    "types.ts": 'export const shape = { count: 1 };',
-    "lib.ts": 'const value = 7;\nexport function helper() { return value; }',
-    "main.ts": 'import type { shape } from "./types";\nimport { helper } from "./lib";\nconst value = 2;\nexport function main(): typeof shape { return { count: helper() + value }; }',
+    "types.ts": "export const shape = { count: 1 };",
+    "lib.ts": "const value = 7;\nexport function helper() { return value; }",
+    "main.ts":
+      'import type { shape } from "./types";\nimport { helper } from "./lib";\nconst value = 2;\nexport function main(): typeof shape { return { count: helper() + value }; }',
   });
   try {
     const { code, map } = build({ ...f, sourceMap: "external" });
     const consumer = new SourceMap(JSON.parse(map));
     const lines = code.split("\n");
-    const renamed = lines.findIndex((line) => /const __[a-f0-9]+_value = 7/.test(line));
+    const renamed = lines.findIndex((line) =>
+      /const __[a-f0-9]+_value = 7/.test(line),
+    );
     assert.ok(renamed >= 0);
     const location = consumer.findEntry(renamed, 0);
     assert.equal(location.originalSource, "lib.ts");
     assert.equal(location.originalLine, 0);
     assert.equal(consumer.findEntry(0, 0).originalSource, undefined);
-    const synthetic = lines.findIndex((line) => line.startsWith("declare const shape"));
+    const synthetic = lines.findIndex((line) =>
+      line.startsWith("declare const shape"),
+    );
     assert.ok(synthetic >= 0);
     assert.equal(consumer.findEntry(synthetic, 0).originalSource, undefined);
     assert.deepEqual(executeFlat(code), { count: 9 });
-  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });
 
 test("node mappings retain exact identifier origins inside multiline functions and rewrites", async () => {
   const { SourceMap } = await import("node:module");
   const files = {
-    "lib.ts": 'export const value = 7;\nexport const enum Flag { Negative = -2 }\nexport default value + 1;',
-    "main.ts": 'import snapshot, { value as imported, Flag } from "./lib";\nconst value = 3;\nexport function main() {\n  const object = { imported };\n  return [imported + value, object.imported, Flag.Negative, snapshot];\n}',
+    "lib.ts":
+      "export const value = 7;\nexport const enum Flag { Negative = -2 }\nexport default value + 1;",
+    "main.ts":
+      'import snapshot, { value as imported, Flag } from "./lib";\nconst value = 3;\nexport function main() {\n  const object = { imported };\n  return [imported + value, object.imported, Flag.Negative, snapshot];\n}',
   };
   const f = fixture(files);
   try {
     for (const compact of [false, true]) {
       const { code, map } = build({ ...f, compact, sourceMap: "external" });
-      assert.equal(code.split("\n//# sourceMappingURL=")[0], build({ ...f, compact }));
+      assert.equal(
+        code.split("\n//# sourceMappingURL=")[0],
+        build({ ...f, compact }),
+      );
       const payload = JSON.parse(map);
       const consumer = new SourceMap(payload);
       const renamed = code.match(/const (__[a-f0-9]+_value) = 7/)[1];
-      const check = (generatedText, generatedToken, source, authoredToken, authoredLine) => {
+      const check = (
+        generatedText,
+        generatedToken,
+        source,
+        authoredToken,
+        authoredLine,
+      ) => {
         const lines = code.split("\n");
         const line = lines.findIndex((line) => line.includes(generatedText));
         assert.ok(line >= 0, generatedText);
-        const column = lines[line].indexOf(generatedToken, lines[line].indexOf(generatedText));
+        const column = lines[line].indexOf(
+          generatedToken,
+          lines[line].indexOf(generatedText),
+        );
         const location = consumer.findEntry(line, column);
         assert.equal(location.originalSource, source);
         assert.equal(location.originalLine, authoredLine);
-        assert.equal(location.originalColumn, files[source].split("\n")[authoredLine].indexOf(authoredToken));
+        assert.equal(
+          location.originalColumn,
+          files[source].split("\n")[authoredLine].indexOf(authoredToken),
+        );
         return location;
       };
-      const location = check(`return [${renamed}`, renamed, "main.ts", "imported", 4);
+      const location = check(
+        `return [${renamed}`,
+        renamed,
+        "main.ts",
+        "imported",
+        4,
+      );
       assert.equal(location.name, "imported");
       check(`imported: ${renamed}`, renamed, "main.ts", "imported", 3);
       check("-2,", "-2", "main.ts", "Flag.Negative", 4);
@@ -724,10 +796,13 @@ test("node mappings retain exact identifier origins inside multiline functions a
       assert.deepEqual(executeFlat(code), [10, 7, -2, 8]);
       const lines = code.split("\n");
       for (let line = 0; line < lines.length; line++) {
-        if (!lines[line].trim()) assert.equal(consumer.findEntry(line, 0).originalSource, undefined);
+        if (!lines[line].trim())
+          assert.equal(consumer.findEntry(line, 0).originalSource, undefined);
       }
     }
-  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });
 
 test("all non-ambient module declarations are rejected before generation", () => {
@@ -738,27 +813,53 @@ test("all non-ambient module declarations are rejected before generation", () =>
     "namespace Outer { export namespace Inner { export const value = 1; } }",
     "declare namespace Utils { interface Shape {} } namespace Utils { export const value = 1; }",
   ]) {
-    const f = fixture({ "main.ts": declaration + " export function main(){return 1}" });
-    try { assert.throws(() => build(f), /main\.ts:\d+:\d+ - non-ambient namespace and module declarations/); }
-    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+    const f = fixture({
+      "main.ts": declaration + " export function main(){return 1}",
+    });
+    try {
+      assert.throws(
+        () => build(f),
+        /main\.ts:\d+:\d+ - non-ambient namespace and module declarations/,
+      );
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
   }
   const f = fixture({
     "lib.ts": "export namespace Utils { export const value = 1; }",
-    "main.ts": 'import type {Utils} from "./lib"; export function main(){return 1}',
+    "main.ts":
+      'import type {Utils} from "./lib"; export function main(){return 1}',
   });
-  try { assert.throws(() => build(f), /lib\.ts:\d+:\d+ - non-ambient/); }
-  finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  try {
+    assert.throws(() => build(f), /lib\.ts:\d+:\d+ - non-ambient/);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });
 
 test("ambient namespaces preserve nested and declaration-file ambient contexts", () => {
   for (const files of [
-    { "main.ts": "declare namespace Outer.Inner { interface Shape {value: number} } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}" },
-    { "main.ts": "declare namespace Outer { namespace Inner { interface Shape {value: number} } } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}" },
-    { "types.d.ts": "export namespace Outer { namespace Inner { interface Shape {value: number} } }", "main.ts": 'import type {Outer} from "./types"; export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}' },
+    {
+      "main.ts":
+        "declare namespace Outer.Inner { interface Shape {value: number} } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}",
+    },
+    {
+      "main.ts":
+        "declare namespace Outer { namespace Inner { interface Shape {value: number} } } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}",
+    },
+    {
+      "types.d.ts":
+        "export namespace Outer { namespace Inner { interface Shape {value: number} } }",
+      "main.ts":
+        'import type {Outer} from "./types"; export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}',
+    },
   ]) {
     const f = fixture(files);
-    try { assert.equal(executeFlat(build(f)), 1); }
-    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+    try {
+      assert.equal(executeFlat(build(f)), 1);
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -770,27 +871,37 @@ test("replacement origins do not spread into synthetic descendants", async () =>
   const origins = new NodeOrigins();
   origins.register(source);
   const literal = ts.factory.createNumericLiteral(2);
-  const replacement = ts.factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, literal);
+  const replacement = ts.factory.createPrefixUnaryExpression(
+    ts.SyntaxKind.MinusToken,
+    literal,
+  );
   origins.inherit(replacement, original);
   assert.equal(origins.get(replacement), origins.get(original));
   assert.equal(origins.get(literal), undefined);
   assert.equal(origins.get(original).name, "value");
 });
 
-test("native-loaded side-effect scripts resolve paths and JavaScript extension substitution", () => {
+test("compiler-loaded side-effect scripts resolve paths and JavaScript extension substitution", () => {
   for (const specifier of ["./init.js", "@scripts/init"]) {
-    const f = fixture({
-      "init.ts": '(globalThis as any).initialized = 9;',
-      "main.ts": `import "${specifier}"; export function main(){return (globalThis as any).initialized}`,
-    }, { paths: { "@scripts/*": ["./*"] } });
-    try { assert.equal(executeFlat(build(f)), 9); }
-    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+    const f = fixture(
+      {
+        "init.ts": "(globalThis as any).initialized = 9;",
+        "main.ts": `import "${specifier}"; export function main(){return (globalThis as any).initialized}`,
+      },
+      { paths: { "@scripts/*": ["./*"] } },
+    );
+    try {
+      assert.equal(executeFlat(build(f)), 9);
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
   }
 });
 
 test("node maps use UTF-16 columns with comments and repeated identifier text", async () => {
   const { SourceMap } = await import("node:module");
-  const source = 'export function main(){\n  const value = 7;\n  /* value */ const text = "😀 value"; return [text, value, value + 1];\n}';
+  const source =
+    'export function main(){\n  const value = 7;\n  /* value */ const text = "😀 value"; return [text, value, value + 1];\n}';
   const f = fixture({ "main.ts": source });
   try {
     for (const compact of [false, true]) {
@@ -802,11 +913,22 @@ test("node maps use UTF-16 columns with comments and repeated identifier text", 
       const authored = source.split("\n")[2];
       const authoredStart = authored.indexOf("return [");
       for (const token of ["text", "value,", "value +"]) {
-        const location = consumer.findEntry(line, lines[line].indexOf(token, start));
+        const location = consumer.findEntry(
+          line,
+          lines[line].indexOf(token, start),
+        );
         assert.equal(location.originalLine, 2);
-        assert.equal(location.originalColumn, authored.indexOf(token, authoredStart));
-        assert.equal(location.name, token.startsWith("value") ? "value" : "text");
+        assert.equal(
+          location.originalColumn,
+          authored.indexOf(token, authoredStart),
+        );
+        assert.equal(
+          location.name,
+          token.startsWith("value") ? "value" : "text",
+        );
       }
     }
-  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
 });

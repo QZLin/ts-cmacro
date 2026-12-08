@@ -18,7 +18,6 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "prepare": "pnpm run build",
     "test": "pnpm build && node --test test/*.test.mjs",
-    "test:coverage": "c8 pnpm test",
     "prepublishOnly": "pnpm run build"
   },
   "exports": {
@@ -42,7 +41,7 @@
   "packageManager": "pnpm@8.15.9",
   "dependencies": {
     "commander": "^9.5.0",
-    "typescript": "~7.0.2"
+    "typescript": "~6.0.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

@@ -1,12 +1,12 @@
 import path from "node:path";
-import * as ts from "./typescript.js";
+import ts from "typescript";
 import {
   createSourceMap,
   printMappedNode,
   type MappedChunk,
 } from "./source-map.js";
 import type { BuildOptions, BuildResult } from "./index.js";
-import { diagnostics, load, NativeProgram, parseSource } from "./program.js";
+import { diagnostics, load, CompilerProgram, parseSource } from "./program.js";
 import { ModuleGraph } from "./graph.js";
 import { SymbolTransformer, declarationNames } from "./symbols.js";
 
@@ -35,7 +35,7 @@ function outputProgram(
     allowImportingTsExtensions: false,
   };
   return {
-    program: new NativeProgram(filename, compilerOptions, undefined, {
+    program: new CompilerProgram(filename, compilerOptions, undefined, {
       [filename]: code,
     }),
     filename,
@@ -49,7 +49,6 @@ export function generate(
 ): string | BuildResult {
   const { program, compilerOptions, file } = loaded;
   const transformer = new SymbolTransformer(program, graph, file);
-  const printer = { printNode: (node: ts.Node) => program.printNode(node) };
   const files = [...graph.edges.keys()]
     .filter((f) => !graph.runtime.has(f))
     .concat(graph.order);
@@ -62,7 +61,7 @@ export function generate(
     Array.from(source.statements, (node) =>
       options.sourceMap
         ? printMappedNode(node, source, transformer.origins, program)
-        : { text: printer.printNode(node), mappings: [] },
+        : { text: program.printNode(node, source), mappings: [] },
     );
   const separator = options.compact ? "\n" : "\n\n";
   let chunks = transformed.flatMap((t) => chunksFor(t.source));
@@ -101,7 +100,7 @@ export function generate(
         const type = checker.typeToString(
           checker.getTypeOfSymbolAtLocation(symbol, source),
           source,
-          ts.NodeBuilderFlags.NoTruncation,
+          ts.TypeFormatFlags.NoTruncation,
         );
         if (!type)
           throw new Error(
@@ -126,12 +125,10 @@ export function generate(
         );
       }
       chunks = typeStatements
-        .map(
-          (stmt): Chunk => ({
-            text: printer.printNode(stmt),
-            mappings: [],
-          }),
-        )
+        .map((stmt): Chunk => ({
+          text: program.printNode(stmt, declarationFile),
+          mappings: [],
+        }))
         .concat(
           transformed
             .filter((t) => graph.runtime.has(t.file))

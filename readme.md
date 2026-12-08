@@ -18,7 +18,7 @@ function main(config) {
 
 ## Installation
 
-Requires Node.js 16.20 or newer. The installed CLI command is `ts-cmacro`.
+Requires Node.js 16.20 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
 
 ```bash
 # Install globally
@@ -298,8 +298,8 @@ host runtimes can call `main`.
 
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
 checking. Project options are loaded with TypeScript's config parser, including
-`extends`, `paths`, `lib`, and `typeRoots`. TypeScript 7 removed `baseUrl`;
-use relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
+`extends`, `paths`, `lib`, and `typeRoots`. TypeScript 6 deprecates `baseUrl`;
+prefer relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
 form the input program; unrelated files from `include` are not bundled. Module
 resolution settings are retained for input checking; output is checked as a script.
 
@@ -323,20 +323,22 @@ flattener, not a bundler for Node built-ins or runtime packages.
 literal contents are preserved. The output includes a strict-mode directive to
 preserve module function behavior.
 
-The project uses TypeScript 7.0.2 for building, source checking, symbol resolution,
-AST transformations, printing, and declaration emit. It uses the experimental
-`typescript/unstable/sync` and `typescript/unstable/ast` APIs; the adapter in
-`src/typescript.ts` isolates API differences. The TypeScript dependency is pinned
-to the 7.0 patch series because these APIs can change. CI checks the installed
+The project uses the TypeScript 6 Compiler API for building, source checking,
+symbol resolution, AST transformations, printing, and declaration emit.
+The dependency is constrained to the 6.0 patch series. CI checks the installed
 runtime version and runs regression tests on Node.js 16.20, 20, 22, and 24.
 
-Node-level source maps match the transformed AST to the parsed native printer
+Node-level source maps match the transformed AST to the parsed TypeScript printer
 output. Original nodes retain precise ranges and identifier names; replacement
 roots inherit the replaced node's range. Synthetic descendants have no authored
 range and fall back to their nearest mapped ancestor. Entire synthetic declarations
 remain unmapped.
 
-Run the regression and execution comparison tests with:
+Automated tests live in `test/build.test.mjs` and create temporary fixtures that
+are removed after each test. They cover flattening behavior, diagnostics, source
+maps, CLI output, and execution comparisons with TypeScript module emit.
+
+Run them with:
 
 ```bash
 pnpm install --frozen-lockfile

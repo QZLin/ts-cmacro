@@ -8,41 +8,29 @@ on:
     types: [published]
   workflow_dispatch:
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v7
-    - uses: pnpm/action-setup@v6
-    - uses: actions/setup-node@v7
-      with:
-        node-version: 22
-        cache: pnpm
-    - run: pnpm install --frozen-lockfile
-    - run: pnpm test
+concurrency:
+  group: publish-npm
+  cancel-in-progress: false
 
+jobs:
   publish-npm:
-    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
-    - uses: actions/checkout@v7
-    - uses: pnpm/action-setup@v6
-    - uses: actions/setup-node@v7
-      with:
-        node-version: 24
-        package-manager-cache: false
-        registry-url: https://registry.npmjs.org/
-    # Trusted publishing requires npm >= 11.5.1. Do not rely on the bundled CLI.
-    - name: Install npm with OIDC support
-      run: npm install --global npm@11 --registry=https://registry.npmjs.org/
-    - name: Show publishing tool versions
-      run: |
-        node --version
-        npm --version
-    - run: pnpm install --frozen-lockfile
-    # pnpm builds the package; npm authenticates directly through GitHub OIDC.
-    - name: Publish to npm using trusted publishing
-      run: npm publish --access public --provenance --registry=https://registry.npmjs.org/
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org/
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm test
+      # Trusted publishing requires npm >= 11.5.1.
+      - name: Install npm with OIDC support
+        run: npm install --global npm@11 --registry=https://registry.npmjs.org/
+      # Publish the tested build without rebuilding through lifecycle hooks.
+      - name: Publish to npm using trusted publishing
+        run: npm publish --ignore-scripts --access public --provenance --registry=https://registry.npmjs.org/

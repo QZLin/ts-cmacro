@@ -1,7 +1,6 @@
-import path from "node:path";
-import * as ts from "./typescript.js";
+import ts from "typescript";
 import { validateModules } from "./modules.js";
-import { NativeProgram, parseSource } from "./program.js";
+import { CompilerProgram, parseSource } from "./program.js";
 
 type Edge = { file: ts.SourceFile; runtime: boolean };
 
@@ -11,14 +10,12 @@ export class ModuleGraph {
   readonly order: ts.SourceFile[] = [];
 
   private emitted: Map<string, string>;
-  private sourceNames: Set<string>;
 
   constructor(
-    private program: NativeProgram,
+    private program: CompilerProgram,
     private options: ts.CompilerOptions,
   ) {
-    this.sourceNames = new Set(program.project.program.getSourceFileNames());
-    // Use native emit to decide which imports survive type erasure.
+    // Use TypeScript emit to decide which imports survive type erasure.
     this.emitted = program.emit({
       module: ts.ModuleKind.ESNext,
       noEmit: false,
@@ -50,66 +47,18 @@ export class ModuleGraph {
     return specs;
   }
 
-  /** Script files have no module symbol; resolve only among native-loaded files. */
+  /** Script files have no module symbol; resolve only among compiler-loaded files. */
   private resolveScript(
     file: ts.SourceFile,
     spec: string,
   ): ts.SourceFile | undefined {
-    const targets: string[] = [];
-    if (spec.startsWith("."))
-      targets.push(path.resolve(path.dirname(file.fileName), spec));
-    const base =
-      (this.options as ts.CompilerOptions & { pathsBasePath?: string })
-        .pathsBasePath ?? path.dirname(file.fileName);
-    for (const [pattern, replacements] of Object.entries(
-      this.options.paths ?? {},
-    )) {
-      const star = pattern.indexOf("*");
-      const matched =
-        star < 0
-          ? spec === pattern
-          : spec.length >= pattern.length - 1 &&
-            spec.startsWith(pattern.slice(0, star)) &&
-            spec.endsWith(pattern.slice(star + 1));
-      if (!matched) continue;
-      const capture =
-        star < 0
-          ? ""
-          : spec.slice(star, spec.length - pattern.length + star + 1);
-      targets.push(
-        ...replacements.map((value) =>
-          path.resolve(base, value.replace("*", capture)),
-        ),
-      );
-      // An exact match takes precedence over wildcard patterns.
-      if (star < 0) break;
-    }
-    for (const target of targets) {
-      const candidates = [
-        target.replace(/\.js$/, ".ts"),
-        target.replace(/\.js$/, ".tsx"),
-        target.replace(/\.js$/, ".d.ts"),
-        target.replace(/\.jsx$/, ".tsx"),
-        target.replace(/\.mjs$/, ".mts"),
-        target.replace(/\.mjs$/, ".d.mts"),
-        target.replace(/\.cjs$/, ".cts"),
-        target.replace(/\.cjs$/, ".d.cts"),
-        target,
-        ...[
-          ".ts",
-          ".tsx",
-          ".mts",
-          ".cts",
-          ".d.ts",
-          ".js",
-          "/index.ts",
-          "/index.d.ts",
-        ].map((suffix) => target + suffix),
-      ];
-      const resolved = candidates.find((name) => this.sourceNames.has(name));
-      if (resolved) return this.program.getSourceFile(resolved);
-    }
-    return undefined;
+    const resolved = ts.resolveModuleName(
+      spec,
+      file.fileName,
+      this.options,
+      ts.sys,
+    ).resolvedModule;
+    return resolved && this.program.getSourceFile(resolved.resolvedFileName);
   }
 
   error(node: ts.Node, message: string): never {
@@ -150,7 +99,7 @@ export class ModuleGraph {
         (ts.isStringLiteral(node.name) ||
           (ts.isIdentifier(node.name) &&
             node.name.text === "global" &&
-            node.keyword !== ts.SyntaxKind.NamespaceKeyword))
+            !(node.flags & ts.NodeFlags.Namespace)))
       )
         this.error(node, "module and global augmentations are not supported");
       if (ts.isAwaitExpression(node)) {
@@ -178,7 +127,7 @@ export class ModuleGraph {
         .getTypeChecker()
         .getSymbolAtLocation(stmt.moduleSpecifier);
       const dep =
-        moduleSymbol?.declarations.find(ts.isSourceFile) ??
+        moduleSymbol?.declarations?.find(ts.isSourceFile) ??
         this.resolveScript(file, spec);
       if (!dep) this.error(stmt, `Cannot resolve source module ${spec}`);
       const normalize = (value: string) =>

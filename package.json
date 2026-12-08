@@ -45,7 +45,7 @@
     "typescript": "~7.0.2"
   },
   "devDependencies": {
-    "@types/node": "^16.18.126",
+    "@types/node": "^26.6.11",
     "rimraf": "^3.0.2"
   },
   "repository": {

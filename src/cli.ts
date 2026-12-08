@@ -4,10 +4,13 @@ import fs from "fs";
 import { build } from "./index.js";
 
 const program = new Command();
+const { version } = JSON.parse(
+  fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
 
 program
   .name("ts-cmacro")
-  .version("1.0.0")
+  .version(version)
   .argument("<entry>", "Entry TypeScript file")
   .option("-o, --output <file>", "Output file path")
   .option("-c, --compact", "Use fewer separators between statements")

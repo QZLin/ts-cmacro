@@ -16,16 +16,18 @@ importers:
         version: 7.0.2
     devDependencies:
       '@types/node':
-        specifier: ^16.18.126
-        version: 16.18.126
+        specifier: ^26.6.11
+        version: 26.6.11
       rimraf:
         specifier: ^3.0.2
         version: 3.0.2
 
 packages:
 
-  /@types/node@16.18.126:
-    resolution: {integrity: sha512-OTcgaiwfGFBKacvfwuHzzn1KLxH/er8mluiy8/uM3sGXHaRe73RrSIj01jow9t4kJEW633Ov+cOexXeiApTyAw==}
+  /@types/node@26.6.11:
+    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
+    dependencies:
+      undici-types: 8.9.0
     dev: true
 
   /@typescript/typescript-aix-ppc64@7.0.2:
@@ -307,6 +309,10 @@ packages:
       '@typescript/typescript-win32-arm64': 7.0.2
       '@typescript/typescript-win32-x64': 7.0.2
     dev: false
+
+  /undici-types@8.9.0:
+    resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
+    dev: true
 
   /wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}

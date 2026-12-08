@@ -1,4 +1,4 @@
-import ts from "typescript";
+import * as ts from "./typescript.js";
 
 /** Authored range retained independently of synthetic node positions and parents. */
 export interface OriginMetadata {
@@ -25,17 +25,13 @@ export class NodeOrigins {
   }
 
   get(node: ts.Node): OriginMetadata | undefined {
-    return this.metadata.get(node) ?? this.metadata.get(ts.getOriginalNode(node));
+    return this.metadata.get(node);
   }
 
-  /** New replacement children inherit the replaced expression; authored children keep their ranges. */
+  /** Only the replacement root inherits a range; synthetic descendants have no origin. */
   inherit(replacement: ts.Node, original: ts.Node): void {
     const origin = this.get(original);
     if (!origin) return;
-    const visit = (node: ts.Node) => {
-      if (!this.get(node)) this.metadata.set(node, origin);
-      ts.forEachChild(node, visit);
-    };
-    visit(replacement);
+    if (!this.get(replacement)) this.metadata.set(replacement, origin);
   }
 }

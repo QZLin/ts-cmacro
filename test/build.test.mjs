@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { execFileSync, spawnSync } from "node:child_process";
-import ts from "typescript";
+import * as ts from "../dist/typescript.js";
+import { NativeProgram } from "../dist/program.js";
 import { build } from "../dist/index.js";
 
 function fixture(files, config = {}) {
@@ -31,12 +32,15 @@ function fixture(files, config = {}) {
 }
 
 function executeFlat(code) {
-  const js = ts.transpileModule(code + "\n globalThis.result = main();", {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2020,
-      module: ts.ModuleKind.None,
-    },
-  }).outputText;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cmacro-execute-"));
+  let js;
+  try {
+    const entry = path.join(dir, "main.ts");
+    fs.writeFileSync(entry, code + "\n globalThis.result = main();");
+    const program = new NativeProgram(entry, { target: ts.ScriptTarget.ES2020, types: [] });
+    try { js = program.emit({ noEmit: false, noEmitOnError: false }).get(entry.replace(/\.ts$/, ".js")); }
+    finally { program.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   const context = vm.createContext({});
   vm.runInContext(js, context);
   return JSON.parse(JSON.stringify(context.result));
@@ -45,16 +49,11 @@ function executeFlat(code) {
 function executeModules(dir) {
   const cache = new Map();
   const context = vm.createContext({});
-  const emitted = new Map();
-  const program = ts.createProgram([path.join(dir, "main.ts")], {
-    target: ts.ScriptTarget.ES2020,
-    module: ts.ModuleKind.CommonJS,
-    types: [],
-    strict: true,
+  const program = new NativeProgram(path.join(dir, "main.ts"), {
+    target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, types: [], strict: true,
   });
-  program.emit(undefined, (filename, code) =>
-    emitted.set(path.resolve(filename), code),
-  );
+  let emitted;
+  try { emitted = program.emit({ noEmit: false }); } finally { program.close(); }
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename).exports;
     const module = { exports: {} };
@@ -174,7 +173,7 @@ test("tsconfig extends, paths, lib and strict are honored", () => {
       "main.ts":
         'import {value} from "@lib/a"; export function main(x){return value + (x ?? 0)}',
     },
-    { baseUrl: ".", paths: { "@lib/*": ["lib/*"] }, strict: false },
+    { paths: { "@lib/*": ["./lib/*"] }, strict: false },
   );
   try {
     const config = JSON.parse(fs.readFileSync(f.tsconfig, "utf8"));
@@ -726,6 +725,87 @@ test("node mappings retain exact identifier origins inside multiline functions a
       const lines = code.split("\n");
       for (let line = 0; line < lines.length; line++) {
         if (!lines[line].trim()) assert.equal(consumer.findEntry(line, 0).originalSource, undefined);
+      }
+    }
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("all non-ambient module declarations are rejected before generation", () => {
+  for (const declaration of [
+    "namespace Utils { export const value = 1; export function getValue(){return value} }",
+    "module Utils { export const value = 1; }",
+    "namespace Outer.Inner { export const value = 1; }",
+    "namespace Outer { export namespace Inner { export const value = 1; } }",
+    "declare namespace Utils { interface Shape {} } namespace Utils { export const value = 1; }",
+  ]) {
+    const f = fixture({ "main.ts": declaration + " export function main(){return 1}" });
+    try { assert.throws(() => build(f), /main\.ts:\d+:\d+ - non-ambient namespace and module declarations/); }
+    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  }
+  const f = fixture({
+    "lib.ts": "export namespace Utils { export const value = 1; }",
+    "main.ts": 'import type {Utils} from "./lib"; export function main(){return 1}',
+  });
+  try { assert.throws(() => build(f), /lib\.ts:\d+:\d+ - non-ambient/); }
+  finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+});
+
+test("ambient namespaces preserve nested and declaration-file ambient contexts", () => {
+  for (const files of [
+    { "main.ts": "declare namespace Outer.Inner { interface Shape {value: number} } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}" },
+    { "main.ts": "declare namespace Outer { namespace Inner { interface Shape {value: number} } } export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}" },
+    { "types.d.ts": "export namespace Outer { namespace Inner { interface Shape {value: number} } }", "main.ts": 'import type {Outer} from "./types"; export function main(){const x: Outer.Inner.Shape = {value: 1}; return x.value}' },
+  ]) {
+    const f = fixture(files);
+    try { assert.equal(executeFlat(build(f)), 1); }
+    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  }
+});
+
+test("replacement origins do not spread into synthetic descendants", async () => {
+  const { NodeOrigins } = await import("../dist/origin.js");
+  const { parseSource } = await import("../dist/program.js");
+  const source = parseSource("origins.ts", "const value = 2; value;");
+  const original = source.statements[1].expression;
+  const origins = new NodeOrigins();
+  origins.register(source);
+  const literal = ts.factory.createNumericLiteral(2);
+  const replacement = ts.factory.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, literal);
+  origins.inherit(replacement, original);
+  assert.equal(origins.get(replacement), origins.get(original));
+  assert.equal(origins.get(literal), undefined);
+  assert.equal(origins.get(original).name, "value");
+});
+
+test("native-loaded side-effect scripts resolve paths and JavaScript extension substitution", () => {
+  for (const specifier of ["./init.js", "@scripts/init"]) {
+    const f = fixture({
+      "init.ts": '(globalThis as any).initialized = 9;',
+      "main.ts": `import "${specifier}"; export function main(){return (globalThis as any).initialized}`,
+    }, { paths: { "@scripts/*": ["./*"] } });
+    try { assert.equal(executeFlat(build(f)), 9); }
+    finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  }
+});
+
+test("node maps use UTF-16 columns with comments and repeated identifier text", async () => {
+  const { SourceMap } = await import("node:module");
+  const source = 'export function main(){\n  const value = 7;\n  /* value */ const text = "😀 value"; return [text, value, value + 1];\n}';
+  const f = fixture({ "main.ts": source });
+  try {
+    for (const compact of [false, true]) {
+      const { code, map } = build({ ...f, compact, sourceMap: "external" });
+      const consumer = new SourceMap(JSON.parse(map));
+      const lines = code.split("\n");
+      const line = lines.findIndex((line) => line.includes("return ["));
+      const start = lines[line].indexOf("return [");
+      const authored = source.split("\n")[2];
+      const authoredStart = authored.indexOf("return [");
+      for (const token of ["text", "value,", "value +"]) {
+        const location = consumer.findEntry(line, lines[line].indexOf(token, start));
+        assert.equal(location.originalLine, 2);
+        assert.equal(location.originalColumn, authored.indexOf(token, authoredStart));
+        assert.equal(location.name, token.startsWith("value") ? "value" : "text");
       }
     }
   } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }

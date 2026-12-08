@@ -18,7 +18,7 @@ function main(config) {
 
 ## Installation
 
-Requires Node.js 20 or newer. The installed CLI command is `ts-cmacro`.
+Requires Node.js 16.20 or newer. The installed CLI command is `ts-cmacro`.
 
 ```bash
 # Install globally
@@ -298,7 +298,8 @@ host runtimes can call `main`.
 
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
 checking. Project options are loaded with TypeScript's config parser, including
-`extends`, `paths`, `baseUrl`, `lib`, and `typeRoots`. The entry and its dependencies
+`extends`, `paths`, `lib`, and `typeRoots`. TypeScript 7 removed `baseUrl`;
+use relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
 form the input program; unrelated files from `include` are not bundled. Module
 resolution settings are retained for input checking; output is checked as a script.
 
@@ -314,17 +315,26 @@ named imports for function calls.
 
 Declaration-only modules cannot supply runtime values. Dynamic imports, `import()`
 types, `import.meta`, deferred imports, `import =`, `export =`, top-level await,
-and module/global augmentations produce explicit errors. This is a local source
+non-ambient namespace/module declarations, and module/global augmentations produce explicit errors.
+Ambient namespaces (including nested declarations and declaration files) are preserved. This is a local source
 flattener, not a bundler for Node built-ins or runtime packages.
 
 `compact` only changes separators between AST statements. String and template
 literal contents are preserved. The output includes a strict-mode directive to
 preserve module function behavior.
 
-The project builds with TypeScript 7 through the `typescript-native` development
-dependency. Runtime source checking and AST transformations use the TypeScript
-5.9 Compiler API; TypeScript 7 does not provide that API. Build scripts invoke
-the native compiler explicitly so the two compiler versions can coexist.
+The project uses TypeScript 7.0.2 for building, source checking, symbol resolution,
+AST transformations, printing, and declaration emit. It uses the experimental
+`typescript/unstable/sync` and `typescript/unstable/ast` APIs; the adapter in
+`src/typescript.ts` isolates API differences. The TypeScript dependency is pinned
+to the 7.0 patch series because these APIs can change. CI checks the installed
+runtime version and runs regression tests on Node.js 16.20, 20, 22, and 24.
+
+Node-level source maps match the transformed AST to the parsed native printer
+output. Original nodes retain precise ranges and identifier names; replacement
+roots inherit the replaced node's range. Synthetic descendants have no authored
+range and fall back to their nearest mapped ancestor. Entire synthetic declarations
+remain unmapped.
 
 Run the regression and execution comparison tests with:
 

@@ -1,8 +1,10 @@
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "./typescript.js";
+import { NativeProgram, parseSource } from "./program.js";
 import { NodeOrigins, type OriginMetadata } from "./origin.js";
 
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const alphabet =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 function vlq(value: number): string {
   let bits = value < 0 ? -value * 2 + 1 : value * 2;
   let result = "";
@@ -25,44 +27,49 @@ export interface MappedChunk {
   mappings: NodeMapping[];
 }
 
-// TypeScript exposes these printer/writer methods at runtime but omits them from
-// its public declarations. Keep the adapter here so printing and position tracking
-// use the same writer (including indentation, comments and escaped literals).
-interface TextWriter {
-  getTextPos(): number;
-  getText(): string;
-}
-interface MappingPrinter extends ts.Printer {
-  writeNode(hint: ts.EmitHint, node: ts.Node, source: ts.SourceFile, writer: TextWriter): void;
-}
-const writerAPI = ts as unknown as { createTextWriter(newLine: string): TextWriter };
-
+/** Match the transformed tree to the native printer's parsed output tree. */
 export function printMappedNode(
   node: ts.Node,
   source: ts.SourceFile,
   origins: NodeOrigins,
+  program: NativeProgram,
 ): MappedChunk {
-  const writer = writerAPI.createTextWriter("\n");
+  const text = program.printNode(node);
+  const printed = parseSource("__cmacro_mapping__.ts", text);
   const mappings: NodeMapping[] = [];
-  const printer = ts.createPrinter({
-    removeComments: false,
-    newLine: ts.NewLineKind.LineFeed,
-  }, {
-    isEmitNotificationEnabled: () => true,
-    onEmitNode(hint, current, emit) {
-      const origin = origins.get(current);
-      mappings.push({ offset: writer.getTextPos(), origin });
-      emit(hint, current);
-      mappings.push({ offset: writer.getTextPos(), origin, end: true });
-    },
-  }) as MappingPrinter;
-  printer.writeNode(ts.EmitHint.Unspecified, node, source, writer);
-  const text = writer.getText();
-  // Notifications precede indentation and leading trivia. Move starts past whitespace.
-  for (const mapping of mappings) {
-    if (!mapping.end)
-      while (mapping.offset < text.length && /\s/.test(text[mapping.offset])) mapping.offset++;
-  }
+  const children = (node: ts.Node) => {
+    const result: ts.Node[] = [];
+    ts.forEachChild(node, (child) => {
+      result.push(child);
+    });
+    return result;
+  };
+  const match = (authored: ts.Node, generated: ts.Node, depth = 0) => {
+    if (generated.kind !== authored.kind) {
+      // The printer inserts parentheses to preserve expression precedence.
+      if (ts.isParenthesizedExpression(generated))
+        match(authored, generated.expression, depth);
+      return;
+    }
+    const origin = origins.get(authored);
+    if (origin || depth === 0)
+      mappings.push({ offset: generated.getStart(printed), origin });
+    const from = children(authored),
+      to = children(generated);
+    let cursor = 0;
+    for (const child of from) {
+      while (
+        cursor < to.length &&
+        to[cursor].kind !== child.kind &&
+        !ts.isParenthesizedExpression(to[cursor])
+      )
+        cursor++;
+      if (cursor < to.length) match(child, to[cursor++], depth + 1);
+    }
+    if (origin || depth === 0)
+      mappings.push({ offset: generated.end, origin, end: true });
+  };
+  if (printed.statements[0]) match(node, printed.statements[0]);
   return { text, mappings };
 }
 
@@ -73,13 +80,18 @@ export function createSourceMap(
   output: string | undefined,
   entry: string,
 ): string {
-  const directory = output ? path.dirname(path.resolve(output)) : path.dirname(entry);
+  const directory = output
+    ? path.dirname(path.resolve(output))
+    : path.dirname(entry);
   const sources: string[] = [];
   const sourcesContent: string[] = [];
   const names: string[] = [];
   const indices = new Map<string, number>();
   const nameIndices = new Map<string, number>();
-  const code = '"use strict";\n' + chunks.map((chunk) => chunk.text).join(separator) + "\n";
+  const code =
+    '"use strict";\n' +
+    chunks.map((chunk) => chunk.text).join(separator) +
+    "\n";
   const positions = new Map<number, NodeMapping>();
   // Explicit segments prevent lookups on blank lines from borrowing an earlier node.
   let lineStart = 0;
@@ -97,8 +109,13 @@ export function createSourceMap(
     offset += chunk.text.length + separator.length;
   }
   const lines: string[][] = [[]];
-  let generatedLine = 0, generatedColumn = 0, cursor = 0;
-  let previousSource = 0, previousLine = 0, previousColumn = 0, previousName = 0;
+  let generatedLine = 0,
+    generatedColumn = 0,
+    cursor = 0;
+  let previousSource = 0,
+    previousLine = 0,
+    previousColumn = 0,
+    previousName = 0;
   let previousGeneratedColumn = 0;
   for (const [position, mapping] of [...positions].sort(([a], [b]) => a - b)) {
     while (cursor < position) {
@@ -117,12 +134,18 @@ export function createSourceMap(
       if (sourceIndex === undefined) {
         sourceIndex = sources.length;
         indices.set(source.fileName, sourceIndex);
-        sources.push(path.relative(directory, source.fileName).split(path.sep).join("/"));
+        sources.push(
+          path.relative(directory, source.fileName).split(path.sep).join("/"),
+        );
         sourcesContent.push(source.text);
       }
-      const location = source.getLineAndCharacterOfPosition(mapping.end ? end : start);
-      segment += vlq(sourceIndex - previousSource) +
-        vlq(location.line - previousLine) + vlq(location.character - previousColumn);
+      const location = source.getLineAndCharacterOfPosition(
+        mapping.end ? end : start,
+      );
+      segment +=
+        vlq(sourceIndex - previousSource) +
+        vlq(location.line - previousLine) +
+        vlq(location.character - previousColumn);
       previousSource = sourceIndex;
       previousLine = location.line;
       previousColumn = location.character;

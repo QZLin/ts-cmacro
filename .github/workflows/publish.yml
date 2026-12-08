@@ -13,7 +13,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   publish-npm:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

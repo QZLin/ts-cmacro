@@ -14,6 +14,7 @@ function outputProgram(
   code: string,
   options: ts.CompilerOptions,
   entry: string,
+  previous: CompilerProgram,
 ) {
   const filename = path.join(path.dirname(entry), "__cmacro_output__.ts");
   const compilerOptions: ts.CompilerOptions = {
@@ -35,9 +36,15 @@ function outputProgram(
     allowImportingTsExtensions: false,
   };
   return {
-    program: new CompilerProgram(filename, compilerOptions, undefined, {
-      [filename]: code,
-    }),
+    program: new CompilerProgram(
+      filename,
+      compilerOptions,
+      undefined,
+      {
+        [filename]: code,
+      },
+      previous,
+    ),
     filename,
   };
 }
@@ -68,12 +75,17 @@ export function generate(
   let code = chunks.map((c) => c.text).join(separator);
   // Type-only modules contribute declarations, never initialization or side effects.
   if (files.some((f) => !graph.runtime.has(f))) {
-    const intermediate = outputProgram(code, compilerOptions, file.fileName);
+    const intermediate = outputProgram(
+      code,
+      compilerOptions,
+      file.fileName,
+      program,
+    );
 
     try {
       const declarationFile = parseSource(
         "declarations.ts",
-        intermediate.program.declarations(code),
+        intermediate.program.declarations(),
       );
       const typeNames = new Set(
         transformed
@@ -140,7 +152,7 @@ export function generate(
     }
   }
   code = '"use strict";\n' + code;
-  const output = outputProgram(code, compilerOptions, file.fileName);
+  const output = outputProgram(code, compilerOptions, file.fileName, program);
   try {
     diagnostics(output.program);
   } finally {

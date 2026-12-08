@@ -105,6 +105,7 @@ export class CompilerProgram {
     options: ts.CompilerOptions = {},
     config?: string,
     private virtualFiles: Record<string, string> = {},
+    previous?: CompilerProgram,
   ) {
     if (config) {
       const parsed = ts.getParsedCommandLineOfConfigFile(
@@ -134,7 +135,31 @@ export class CompilerProgram {
     const fileExists = host.fileExists.bind(host);
     host.readFile = (name) => virtualFiles[name] ?? readFile(name);
     host.fileExists = (name) => name in virtualFiles || fileExists(name);
-    this.program = ts.createProgram([entry], options, host);
+    // Reuse unchanged source trees (especially standard libraries) across emit
+    // and output validation. Compiler options remain immutable per program.
+    const getSourceFile = host.getSourceFile.bind(host);
+    host.getSourceFile = (
+      name,
+      languageVersion,
+      onError,
+      shouldCreateNewSourceFile,
+    ) => {
+      const old = previous?.getSourceFile(name);
+      if (old && !(name in virtualFiles) && !(name in previous!.virtualFiles))
+        return old;
+      return getSourceFile(
+        name,
+        languageVersion,
+        onError,
+        shouldCreateNewSourceFile,
+      );
+    };
+    this.program = ts.createProgram({
+      rootNames: [entry],
+      options,
+      host,
+      oldProgram: previous?.program,
+    });
     this.checker = new CompilerChecker(this.program.getTypeChecker());
   }
   close() {}
@@ -159,24 +184,15 @@ export class CompilerProgram {
       .createPrinter({ newLine: ts.NewLineKind.LineFeed })
       .printNode(ts.EmitHint.Unspecified, node, source);
   }
-  declarations(code: string): string {
-    const options = {
-      ...this.getCompilerOptions(),
+  declarations(): string {
+    const files = this.emit({
       noEmit: false,
       noEmitOnError: false,
       declaration: true,
       emitDeclarationOnly: true,
       declarationMap: false,
-      incremental: false,
-      composite: false,
-      rootDir: undefined,
-      outDir: undefined,
       declarationDir: undefined,
-    };
-    const program = new CompilerProgram(this.entry, options, undefined, {
-      [this.entry]: code,
     });
-    const files = program.emit({});
     const declaration = files.get(this.entry.replace(/\.[cm]?tsx?$/, ".d.ts"));
     if (declaration === undefined)
       throw new Error("Cannot emit type-only declarations");
@@ -195,6 +211,7 @@ export class CompilerProgram {
       },
       undefined,
       this.virtualFiles,
+      this,
     );
     const files = new Map<string, string>();
     program.program.emit(undefined, (name, text) =>
@@ -235,6 +252,7 @@ export function load(options: BuildOptions) {
             target: ts.ScriptTarget.ES2018,
             module: ts.ModuleKind.ESNext,
             strict: true,
+            skipLibCheck: true,
           }
         : {}),
       noEmit: true,

@@ -142,6 +142,40 @@ export class ModuleGraph {
           stmt,
           `Cannot flatten declaration-only module ${spec}; runtime/external modules are not supported`,
         );
+      // Erased imports with no referenced bindings contribute neither runtime
+      // code nor types. Keep erased imports that are actually used as types.
+      if (!runtime && ts.isImportDeclaration(stmt) && stmt.importClause) {
+        const checker = this.program.getTypeChecker();
+        const bindings = [
+          stmt.importClause.name,
+          ...(stmt.importClause.namedBindings
+            ? ts.isNamespaceImport(stmt.importClause.namedBindings)
+              ? [stmt.importClause.namedBindings.name]
+              : stmt.importClause.namedBindings.elements.map((e) => e.name)
+            : []),
+        ].filter((name): name is ts.Identifier => !!name);
+        const symbols = new Set(
+          bindings.flatMap((name) => {
+            const symbol = checker.getSymbolAtLocation(name);
+            return symbol ? [symbol] : [];
+          }),
+        );
+        let used = false;
+        const visit = (node: ts.Node) => {
+          if (ts.isImportDeclaration(node)) return;
+          const symbol = ts.isShorthandPropertyAssignment(node)
+            ? checker.getShorthandAssignmentValueSymbol(node)
+            : ts.isExportSpecifier(node)
+              ? checker.getExportSpecifierLocalTargetSymbol(node)
+              : ts.isIdentifier(node)
+                ? checker.getSymbolAtLocation(node)
+                : undefined;
+          if (symbol && symbols.has(symbol)) used = true;
+          if (!used) ts.forEachChild(node, visit);
+        };
+        visit(file);
+        if (!used) continue;
+      }
       edges.push({ file: dep, runtime });
       this.collect(dep);
     }

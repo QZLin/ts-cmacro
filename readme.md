@@ -18,7 +18,10 @@ function main(config) {
 
 ## Installation
 
-Requires Node.js 16.20 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
+This documentation describes the upcoming 1.1.2 release. Earlier published versions
+use the previous compiler implementation; see [CHANGELOG.md](CHANGELOG.md) for migration details.
+
+Requires Node.js 20.19 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
 
 ```bash
 # Install globally
@@ -31,6 +34,22 @@ pnpm add -D @qzlin/ts-cmacro
 ## Usage
 
 ### CLI
+
+Author TypeScript with explicit parameter types; strict checking is enabled by default:
+
+```typescript
+// src/main.ts
+export function main(config: Record<string, unknown>) {
+  return config;
+}
+```
+
+Parent directories for `--output` are created automatically. Build and file errors
+are reported with a nonzero exit status and no internal exception stack.
+
+The JavaScript signature above illustrates the host runtime interface. Use `-p`
+when you want your project's compiler settings (including `strict: false`).
+
 
 ```bash
 # Basic usage (outputs TypeScript)
@@ -297,14 +316,17 @@ renaming when required, and live import aliases. Entry declarations keep their a
 host runtimes can call `main`.
 
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
-checking. Project options are loaded with TypeScript's config parser, including
+checking, with `skipLibCheck` enabled to avoid rechecking standard library declarations. Project options are loaded with TypeScript's config parser, including
 `extends`, `paths`, `lib`, and `typeRoots`. TypeScript 6 deprecates `baseUrl`;
 prefer relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
 form the input program; unrelated files from `include` are not bundled. Module
 resolution settings are retained for input checking; output is checked as a script.
 
 TypeScript emit determines which imports survive type erasure, including
-`verbatimModuleSyntax`. Const enum references are inlined during transformation.
+`verbatimModuleSyntax`. Entirely unused erased imports contribute no output;
+erased bindings used as types still contribute ambient declarations. Literal
+initializers in ambient const declarations describe literal types, not runtime values.
+Const enum references are inlined during transformation.
 
 Runtime dependency cycles are rejected with the dependency chain. Type-only cycles
 are supported. Namespace imports and namespace re-exports support static member
@@ -326,7 +348,7 @@ preserve module function behavior.
 The project uses the TypeScript 6 Compiler API for building, source checking,
 symbol resolution, AST transformations, printing, and declaration emit.
 The dependency is constrained to the 6.0 patch series. CI checks the installed
-runtime version and runs regression tests on Node.js 16.20, 20, 22, and 24.
+runtime version and runs regression tests on Node.js 20.19, 22, and 24. The release workflow requires this same matrix before publishing.
 
 Node-level source maps match the transformed AST to the parsed TypeScript printer
 output. Original nodes retain precise ranges and identifier names; replacement
@@ -334,15 +356,19 @@ roots inherit the replaced node's range. Synthetic descendants have no authored
 range and fall back to their nearest mapped ancestor. Entire synthetic declarations
 remain unmapped.
 
-Automated tests live in `test/build.test.mjs` and create temporary fixtures that
+Automated tests live in `test/*.test.mjs` and create temporary fixtures that
 are removed after each test. They cover flattening behavior, diagnostics, source
 maps, CLI output, and execution comparisons with TypeScript module emit.
+
+Add focused regression files using the `.test.mjs` suffix; shared fixture and execution helpers live in `test/helpers.mjs`.
 
 Run them with:
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm test
+pnpm lint
+pnpm format:check
 ```
 
 ---

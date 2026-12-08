@@ -1,6 +1,6 @@
 {
   "name": "@qzlin/ts-cmacro",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "description": "Type-checked macro-expanded scripting for hostile JavaScript runtimes - flatten TypeScript modules into a single file",
   "author": "QZLin <qzlin01@163.com>",
   "type": "module",
@@ -11,14 +11,15 @@
     "ts-cmacro": "dist/cli.js"
   },
   "scripts": {
-    "build": "rimraf dist && node node_modules/typescript/lib/tsc.js",
-    "build:watch": "node node_modules/typescript/lib/tsc.js --watch",
-    "clean": "rimraf dist",
-    "lint": "eslint src --ext .ts",
+    "build": "pnpm clean && tsc",
+    "build:watch": "tsc --watch",
+    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
+    "lint": "eslint src",
     "format": "prettier --write \"src/**/*.ts\"",
     "prepare": "pnpm run build",
     "test": "pnpm build && node --test test/*.test.mjs",
-    "prepublishOnly": "pnpm run build"
+    "prepublishOnly": "pnpm run build",
+    "format:check": "prettier --check \"src/**/*.ts\""
   },
   "exports": {
     ".": {
@@ -44,8 +45,10 @@
     "typescript": "~6.0.3"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "rimraf": "^3.0.2"
+    "@types/node": "^20.19.0",
+    "eslint": "^10.16.0",
+    "typescript-eslint": "^8.48.0",
+    "prettier": "^3.7.0"
   },
   "repository": {
     "type": "git",
@@ -59,10 +62,12 @@
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "readme.md",
-    "LICENSE"
+    "LICENSE",
+    "dist/**/*.d.ts.map",
+    "src/**/*.ts"
   ],
   "engines": {
-    "node": ">=16.20.0"
+    "node": ">=20.19.0"
   },
   "types": "dist/index.d.ts"
 }

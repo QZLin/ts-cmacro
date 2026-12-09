@@ -3,7 +3,7 @@
     "target": "ES2018",
     "module": "ESNext",
     "lib": [
-      "ES2018"
+      "ES2020"
     ],
     "outDir": "./dist",
     "rootDir": "./src",

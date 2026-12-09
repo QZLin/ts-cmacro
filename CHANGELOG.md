@@ -10,6 +10,9 @@
 
 ### Improvements
 
+- Skip module validation walks for declaration files and ambient subtrees.
+- Declare ES2020 library types explicitly for the tool while retaining ES2018 syntax output.
+
 - Normalize virtual and emitted file paths for Windows compiler hosts.
 - Enforce script semantics during output validation, including ESM projects.
 - Document suppression of TypeScript 6 option-deprecation diagnostics.

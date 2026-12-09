@@ -15,6 +15,7 @@ function outputProgram(
   options: ts.CompilerOptions,
   entry: string,
   previous: CompilerProgram,
+  declarations = false,
 ) {
   const filename = path.join(path.dirname(entry), "__cmacro_output__.ts");
   const compilerOptions: ts.CompilerOptions = {
@@ -25,9 +26,10 @@ function outputProgram(
     rootDir: undefined,
     outDir: undefined,
     declarationDir: undefined,
-    noEmit: true,
-    declaration: false,
-    emitDeclarationOnly: false,
+    noEmit: !declarations,
+    noEmitOnError: false,
+    declaration: declarations,
+    emitDeclarationOnly: declarations,
     declarationMap: false,
     isolatedModules: false,
     verbatimModuleSyntax: false,
@@ -80,6 +82,7 @@ export function generate(
       compilerOptions,
       file.fileName,
       program,
+      true,
     );
 
     try {

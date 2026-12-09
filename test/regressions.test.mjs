@@ -145,3 +145,82 @@ test("virtual compiler files accept either path separator through validation and
     program.close();
   }
 });
+
+test("emit reuse preserves project module settings and never writes compiler outputs", () => {
+  for (const config of [
+    { module: "ESNext" },
+    { module: "ESNext", composite: true, tsBuildInfoFile: "cache.tsbuildinfo" },
+    { module: "CommonJS", moduleResolution: "Node10" },
+    { module: "Node16", moduleResolution: "Node16" },
+    { module: "ESNext", moduleResolution: "Bundler", declaration: true },
+  ]) {
+    const f = fixture(
+      {
+        "lib.ts": "export const value = 3;",
+        "main.ts": config.composite
+          ? "export function main(){return 3}"
+          : 'import {value} from "./lib.js"; export function main(){return value}',
+      },
+      { ...config, outDir: "compiler-output" },
+    );
+    try {
+      const first = build(f);
+      assert.equal(executeFlat(first), 3);
+      assert.equal(build(f), first);
+      assert.ok(!fs.existsSync(path.join(f.dir, "compiler-output")));
+      assert.ok(!fs.existsSync(path.join(f.dir, "cache.tsbuildinfo")));
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("entry import aliases cannot hide ambient globals from name reservation", () => {
+  const code = differential({
+    "lib.ts": "export const Array = 3;",
+    "main.ts":
+      'import {Array} from "./lib"; export function main(){return Array}',
+  });
+  assert.match(code, /const __[a-f0-9]{8}_Array = 3/);
+});
+
+test("globals augmented by external type packages remain reserved", () => {
+  const f = fixture(
+    {
+      "node_modules/@types/ambient/index.d.ts":
+        "export {}; declare global { const shared: number; }",
+      "lib.ts": "export const shared = 3;",
+      "main.ts":
+        'import {shared} from "./lib"; export function main(){return shared}',
+    },
+    { types: ["ambient"] },
+  );
+  try {
+    const code = build(f);
+    assert.match(code, /const __[a-f0-9]{8}_shared = 3/);
+    assert.equal(executeFlat(code), 3);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("input noEmit semantics protect existing declaration source files", () => {
+  const f = fixture(
+    {
+      "main.d.ts": "declare const ambient: number;",
+      "main.ts":
+        '/// <reference path="./main.d.ts" />\nexport function main(){return 3}',
+    },
+    { declaration: true },
+  );
+  try {
+    const original = fs.readFileSync(path.join(f.dir, "main.d.ts"), "utf8");
+    assert.equal(executeFlat(build(f)), 3);
+    assert.equal(
+      fs.readFileSync(path.join(f.dir, "main.d.ts"), "utf8"),
+      original,
+    );
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});

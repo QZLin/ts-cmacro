@@ -16,6 +16,9 @@
 - Use explicit test paths and resolve the CLI relative to test files.
 - Generate inline and external source maps with original source contents and AST origins.
 
+- Reuse compatible checked programs for runtime and declaration emit; initialize
+  checkers lazily, reuse printers, and reserve globals without walking library ASTs.
+- Add a reproducible large-project benchmark (`pnpm benchmark`).
 - Reuse compiler source trees between input checking, emit, and output validation;
   remove an unnecessary extra program from type-only declaration generation.
 - Skip library declaration checking by default without an explicit project.

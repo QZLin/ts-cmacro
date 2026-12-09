@@ -51,6 +51,9 @@ export class CompilerChecker {
   typeToString(...args: Parameters<ts.TypeChecker["typeToString"]>) {
     return this.raw.typeToString(...args);
   }
+  getVisibleSymbols(file: ts.SourceFile, meaning: ts.SymbolFlags): ts.Symbol[] {
+    return this.raw.getSymbolsInScope(file, meaning);
+  }
   getSymbolsInScope(file: ts.SourceFile, meaning: ts.SymbolFlags): ts.Symbol[] {
     const symbols = new Set<ts.Symbol>();
     const binding = (name: ts.BindingName) => {
@@ -104,7 +107,8 @@ export class CompilerChecker {
 
 export class CompilerProgram {
   readonly program: ts.Program;
-  private checker: CompilerChecker;
+  private checker?: CompilerChecker;
+  private printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
   private configDiagnostics: readonly ts.Diagnostic[] = [];
   constructor(
     readonly entry: string,
@@ -112,6 +116,7 @@ export class CompilerProgram {
     config?: string,
     private virtualFiles: Record<string, string> = {},
     previous?: CompilerProgram,
+    prepareEmit = false,
   ) {
     if (config) {
       const parsed = ts.getParsedCommandLineOfConfigFile(
@@ -136,6 +141,22 @@ export class CompilerProgram {
         ...options,
       };
     }
+    // Emission always uses a callback, so an emit-ready input never writes files.
+    // Preserve noEmit wherever emission can add option/overwrite diagnostics,
+    // or project options already require a separate emit program.
+    if (
+      prepareEmit &&
+      !options.allowImportingTsExtensions &&
+      !options.allowJs &&
+      !options.declaration &&
+      !options.emitDeclarationOnly &&
+      !options.composite &&
+      !options.incremental &&
+      !options.outFile &&
+      !options.rootDir &&
+      !options.outDir
+    )
+      options = { ...options, noEmit: false, noEmitOnError: false };
     this.virtualFiles = Object.fromEntries(
       Object.entries(virtualFiles).map(([name, text]) => [fileKey(name), text]),
     );
@@ -175,11 +196,12 @@ export class CompilerProgram {
       host,
       oldProgram: previous?.program,
     });
-    this.checker = new CompilerChecker(this.program.getTypeChecker());
   }
   close() {}
   getTypeChecker() {
-    return this.checker;
+    return (this.checker ??= new CompilerChecker(
+      this.program.getTypeChecker(),
+    ));
   }
   getCompilerOptions() {
     return this.program.getCompilerOptions();
@@ -195,9 +217,7 @@ export class CompilerProgram {
     source = ts.getOriginalNode(node).getSourceFile() ??
       this.getSourceFile(this.entry)!,
   ) {
-    return ts
-      .createPrinter({ newLine: ts.NewLineKind.LineFeed })
-      .printNode(ts.EmitHint.Unspecified, node, source);
+    return this.printer.printNode(ts.EmitHint.Unspecified, node, source);
   }
   declarations(): string {
     const files = this.emit({
@@ -214,20 +234,41 @@ export class CompilerProgram {
     return declaration;
   }
   emit(options: ts.CompilerOptions): Map<string, string> {
-    const program = new CompilerProgram(
-      this.entry,
-      {
-        ...this.getCompilerOptions(),
-        ...options,
-        rootDir: undefined,
-        outDir: undefined,
-        incremental: false,
-        composite: false,
-      },
-      undefined,
-      this.virtualFiles,
-      this,
+    const current = this.getCompilerOptions();
+    const next = {
+      ...current,
+      ...options,
+      rootDir: undefined,
+      outDir: undefined,
+      incremental: false,
+      composite: false,
+    };
+    const defaults: ts.CompilerOptions = {
+      declaration: !!current.composite,
+      incremental: !!current.composite,
+      composite: false,
+      declarationMap: false,
+      emitDeclarationOnly: false,
+      sourceMap: false,
+      inlineSourceMap: false,
+    };
+    const sameOptions = Object.keys(next).every(
+      (key) =>
+        (current[key] ?? defaults[key]) ===
+        (next[key as keyof typeof next] ?? defaults[key]),
     );
+    // Keep compiler options immutable. Reuse the checked program only when
+    // emission uses exactly the same options; project-specific variants get a
+    // separate program with shared source trees and a lazy checker.
+    const program = sameOptions
+      ? this
+      : new CompilerProgram(
+          this.entry,
+          next,
+          undefined,
+          this.virtualFiles,
+          this,
+        );
     const files = new Map<string, string>();
     program.program.emit(undefined, (name, text) =>
       files.set(path.resolve(name), text),
@@ -275,6 +316,9 @@ export function load(options: BuildOptions) {
       ignoreDeprecations: "6.0",
     },
     options.tsconfig && path.resolve(options.tsconfig),
+    undefined,
+    undefined,
+    true,
   );
   try {
     for (const source of program.getSourceFiles()) validateModules(source);

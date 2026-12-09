@@ -46,8 +46,8 @@ export class SymbolTransformer {
     private entry: ts.SourceFile,
   ) {
     this.checker = program.getTypeChecker();
-    // Reserve every authored identifier, including locals and globals, to avoid capture.
-    for (const file of program.getSourceFiles()) {
+    // Reserve identifiers in flattened files, including locals, to avoid capture.
+    for (const file of graph.edges.keys()) {
       const reserve = (node: ts.Node) => {
         if (ts.isIdentifier(node)) this.used.add(node.text);
         ts.forEachChild(node, reserve);
@@ -182,18 +182,21 @@ export class SymbolTransformer {
       check(file);
     }
     const occupied = new Set<string>();
-    // Globals also share the flattened script's scope. Ignore members and locals.
-    for (const file of program.getSourceFiles()) {
-      if (ts.isExternalModule(file) || graph.edges.has(file)) continue;
-      for (const symbol of this.checker.getSymbolsInScope(file, meaning))
+    // Query the global scope once rather than walking every lib/@types tree.
+    // A script source avoids entry-module imports shadowing ambient globals.
+    const globalFile = program
+      .getSourceFiles()
+      .find((file) => !ts.isExternalModule(file) && !graph.edges.has(file));
+    if (globalFile) {
+      for (const symbol of this.checker.getVisibleSymbols(globalFile, meaning))
         if (
           symbol.declarations?.some(
-            (decl) =>
-              !ts.isExternalModule(decl.getSourceFile()) &&
-              !graph.edges.has(decl.getSourceFile()),
+            (decl) => !graph.edges.has(decl.getSourceFile()),
           )
-        )
+        ) {
           occupied.add(symbol.name);
+          this.used.add(symbol.name);
+        }
     }
     const pinned = (binding: Binding) =>
       !binding.synthetic &&

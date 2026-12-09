@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "pnpm clean && tsc",
+    "benchmark": "pnpm build && node scripts/benchmark.mjs",
     "build:watch": "tsc --watch",
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
     "lint": "eslint src",
@@ -62,6 +63,7 @@
     "dist/**/*.js",
     "dist/**/*.d.ts",
     "readme.md",
+    "docs/performance.md",
     "LICENSE",
     "dist/**/*.d.ts.map",
     "src/**/*.ts"

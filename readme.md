@@ -350,6 +350,14 @@ preserve module function behavior.
 
 The project uses the TypeScript 6 Compiler API for building, source checking,
 symbol resolution, AST transformations, printing, and declaration emit.
+Compatible runtime and declaration emission reuse their existing Program and checker.
+Input modules and final output scripts retain separate diagnostic checks; projects
+requiring different emit options use a separate Program with shared source trees.
+Global names come from the checker instead of scanning every library identifier.
+Run `pnpm benchmark` for a 100-module fixture with Node types, or
+`pnpm benchmark 500 5` to change the module and repetition counts.
+See [performance measurements](docs/performance.md) for the comparison and reuse limits.
+
 The dependency is constrained to the 6.0 patch series. CI checks the installed
 runtime version and runs regression tests on Node.js 22, 24, and 26 on Linux and Windows. The release workflow requires this same matrix before publishing.
 

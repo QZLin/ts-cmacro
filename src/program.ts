@@ -3,6 +3,12 @@ import ts from "typescript";
 import { validateModules } from "./modules.js";
 import type { BuildOptions } from "./index.js";
 
+// TypeScript uses forward slashes even when Node returns Windows paths.
+function fileKey(name: string): string {
+  const absolute = path.resolve(name.replace(/\\/g, "/"));
+  return ts.sys.useCaseSensitiveFileNames ? absolute : absolute.toLowerCase();
+}
+
 export type CompilerSymbol = ts.Symbol;
 
 export class CompilerChecker {
@@ -130,11 +136,16 @@ export class CompilerProgram {
         ...options,
       };
     }
+    this.virtualFiles = Object.fromEntries(
+      Object.entries(virtualFiles).map(([name, text]) => [fileKey(name), text]),
+    );
     const host = ts.createCompilerHost(options, true);
     const readFile = host.readFile.bind(host);
     const fileExists = host.fileExists.bind(host);
-    host.readFile = (name) => virtualFiles[name] ?? readFile(name);
-    host.fileExists = (name) => name in virtualFiles || fileExists(name);
+    host.readFile = (name) =>
+      this.virtualFiles[fileKey(name)] ?? readFile(name);
+    host.fileExists = (name) =>
+      fileKey(name) in this.virtualFiles || fileExists(name);
     // Reuse unchanged source trees (especially standard libraries) across emit
     // and output validation. Compiler options remain immutable per program.
     const getSourceFile = host.getSourceFile.bind(host);
@@ -145,7 +156,11 @@ export class CompilerProgram {
       shouldCreateNewSourceFile,
     ) => {
       const old = previous?.getSourceFile(name);
-      if (old && !(name in virtualFiles) && !(name in previous!.virtualFiles))
+      if (
+        old &&
+        !(fileKey(name) in this.virtualFiles) &&
+        !(fileKey(name) in previous!.virtualFiles)
+      )
         return old;
       return getSourceFile(
         name,

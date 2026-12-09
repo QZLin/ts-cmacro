@@ -58,7 +58,9 @@ export function executeModules(dir) {
     strict: true,
   });
   const emitted = new Map();
-  program.emit(undefined, (filename, code) => emitted.set(filename, code));
+  program.emit(undefined, (filename, code) =>
+    emitted.set(path.resolve(filename), code),
+  );
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename).exports;
     const module = { exports: {} };

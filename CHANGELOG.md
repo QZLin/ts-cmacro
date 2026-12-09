@@ -10,6 +10,7 @@
 
 ### Improvements
 
+- Normalize virtual and emitted file paths for Windows compiler hosts.
 - Enforce script semantics during output validation, including ESM projects.
 - Document suppression of TypeScript 6 option-deprecation diagnostics.
 - Use explicit test paths and resolve the CLI relative to test files.

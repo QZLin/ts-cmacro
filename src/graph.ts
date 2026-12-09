@@ -1,4 +1,5 @@
 import ts from "typescript";
+import path from "node:path";
 import { validateModules } from "./modules.js";
 import { CompilerProgram, parseSource } from "./program.js";
 
@@ -33,7 +34,7 @@ export class ModuleGraph {
     const name = file.fileName.replace(/\.(?:[cm]?ts|tsx)$/, (extension) =>
       extension === ".mts" ? ".mjs" : extension === ".cts" ? ".cjs" : ".js",
     );
-    const code = this.emitted.get(name);
+    const code = this.emitted.get(path.resolve(name));
     if (!code) return specs;
     const output = parseSource(name, code);
     for (const stmt of output.statements) {

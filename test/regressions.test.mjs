@@ -125,3 +125,23 @@ test("explicit projects retain the documented deprecation compatibility policy",
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
+
+test("virtual compiler files accept either path separator through validation and emit", async () => {
+  const { CompilerProgram, diagnostics } = await import("../dist/program.js");
+  const entry = path.join(process.cwd(), "__virtual_separator_test__.ts");
+  const program = new CompilerProgram(
+    entry,
+    { noEmit: true, types: [] },
+    undefined,
+    {
+      [entry.replaceAll("/", "\\")]: "const value: number = 1;",
+    },
+  );
+  try {
+    diagnostics(program);
+    assert.ok(program.getSourceFile(entry));
+    assert.match(program.declarations(), /declare const value: number/);
+  } finally {
+    program.close();
+  }
+});

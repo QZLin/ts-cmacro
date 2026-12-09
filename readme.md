@@ -351,12 +351,29 @@ preserve module function behavior.
 The project uses the TypeScript 6 Compiler API for building, source checking,
 symbol resolution, AST transformations, printing, and declaration emit.
 Compatible runtime and declaration emission reuse their existing Program and checker.
-Input modules and final output scripts retain separate diagnostic checks; projects
-requiring different emit options use a separate Program with shared source trees.
-Global names come from the checker instead of scanning every library identifier.
-Run `pnpm benchmark` for a 100-module fixture with Node types, or
-`pnpm benchmark 500 5` to change the module and repetition counts.
-See [performance measurements](docs/performance.md) for the comparison and reuse limits.
+Checkers initialize only when needed, and each Program reuses its printer. Name
+reservation scans the flattened files and queries ambient globals through the checker,
+avoiding recursive scans of standard libraries and Node type declarations.
+Input modules and final output scripts retain separate diagnostic checks. Projects
+with different module or emit options use a separate Program with shared source trees;
+`noEmit` semantics are retained where required for input validation.
+
+A 100-module benchmark with 2,000 interfaces and Node types measured the following
+changes against commit `ad4265f` on Linux with Node 24.22.2 and TypeScript 6.0.3:
+
+| Scenario | Programs before → after | Median before | Median after |
+| --- | --- | --- | --- |
+| Runtime modules | 3 → 2 | 1521 ms | 1195.5 ms |
+| With a type-only module | 5 → 3 | 1505 ms | 1253 ms |
+
+Both scenarios produced identical output SHA-256 hashes before and after optimization.
+The times are medians of the last four of five runs; results vary with hardware and
+project settings. See [performance measurements](docs/performance.md) for the setup,
+output hashes, and reuse limits.
+
+Run `pnpm benchmark` for the default 100-module fixture with three repetitions, or
+`pnpm benchmark 500 5` to change the module and repetition counts. The script reports
+wall time, TypeScript phase timings, Program count, and output SHA-256.
 
 The dependency is constrained to the 6.0 patch series. CI checks the installed
 runtime version and runs regression tests on Node.js 22, 24, and 26 on Linux and Windows. The release workflow requires this same matrix before publishing.

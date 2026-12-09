@@ -21,7 +21,7 @@ function main(config) {
 This documentation describes the upcoming 1.1.2 release. Earlier published versions
 use the previous compiler implementation; see [CHANGELOG.md](CHANGELOG.md) for migration details.
 
-Requires Node.js 20.19 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
+Requires Node.js 22 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
 
 ```bash
 # Install globally
@@ -318,6 +318,9 @@ host runtimes can call `main`.
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
 checking, with `skipLibCheck` enabled to avoid rechecking standard library declarations. Project options are loaded with TypeScript's config parser, including
 `extends`, `paths`, `lib`, and `typeRoots`. TypeScript 6 deprecates `baseUrl`;
+the tool overrides `ignoreDeprecations` with `"6.0"` for both default and explicit
+projects, suppressing all TypeScript 6 option-deprecation diagnostics (including
+`baseUrl`), while retaining other diagnostics. This is a compatibility policy;
 prefer relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
 form the input program; unrelated files from `include` are not bundled. Module
 resolution settings are retained for input checking; output is checked as a script.
@@ -348,7 +351,7 @@ preserve module function behavior.
 The project uses the TypeScript 6 Compiler API for building, source checking,
 symbol resolution, AST transformations, printing, and declaration emit.
 The dependency is constrained to the 6.0 patch series. CI checks the installed
-runtime version and runs regression tests on Node.js 20.19, 22, and 24. The release workflow requires this same matrix before publishing.
+runtime version and runs regression tests on Node.js 22, 24, and 26 on Linux and Windows. The release workflow requires this same matrix before publishing.
 
 Node-level source maps match the transformed AST to the parsed TypeScript printer
 output. Original nodes retain precise ranges and identifier names; replacement
@@ -360,7 +363,7 @@ Automated tests live in `test/*.test.mjs` and create temporary fixtures that
 are removed after each test. They cover flattening behavior, diagnostics, source
 maps, CLI output, and execution comparisons with TypeScript module emit.
 
-Add focused regression files using the `.test.mjs` suffix; shared fixture and execution helpers live in `test/helpers.mjs`.
+Add focused regression files using the `.test.mjs` suffix and register them in the `test` script; shared fixture and execution helpers live in `test/helpers.mjs`.
 
 Run them with:
 

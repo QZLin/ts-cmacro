@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { build } from "../dist/index.js";
-import { fixture, executeFlat } from "./helpers.mjs";
+import { cliPath, fixture, executeFlat } from "./helpers.mjs";
 
 test("source maps locate dependency and entry statements in both separator modes", async () => {
   const { SourceMap } = await import("node:module");
@@ -57,7 +57,7 @@ test("CLI writes external maps and supports inline stdout", () => {
   try {
     const output = path.join(f.dir, "script.ts");
     execFileSync(process.execPath, [
-      "dist/cli.js",
+      cliPath,
       f.entry,
       "-p",
       f.tsconfig,
@@ -76,13 +76,13 @@ test("CLI writes external maps and supports inline stdout", () => {
     );
     const inline = execFileSync(
       process.execPath,
-      ["dist/cli.js", f.entry, "-p", f.tsconfig, "--source-map", "inline"],
+      [cliPath, f.entry, "-p", f.tsconfig, "--source-map", "inline"],
       { encoding: "utf8" },
     );
     assert.match(inline, /sourceMappingURL=data:application\/json/);
     const missingOutput = spawnSync(
       process.execPath,
-      ["dist/cli.js", f.entry, "--source-map", "external"],
+      [cliPath, f.entry, "--source-map", "external"],
       { encoding: "utf8" },
     );
     assert.notEqual(missingOutput.status, 0);
@@ -188,4 +188,3 @@ test("node mappings retain exact identifier origins inside multiline functions a
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 });
-

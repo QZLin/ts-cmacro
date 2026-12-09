@@ -4,21 +4,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { build } from "../dist/index.js";
-import { fixture, executeFlat, differential } from "./helpers.mjs";
+import { cliPath, fixture, executeFlat, differential } from "./helpers.mjs";
 
 test("unused erased cyclic imports produce neither effects nor unused ambient bindings", () => {
   const code = differential({
     "a.ts": 'import {b} from "./b"; export const a = 1;',
-    "b.ts": 'import {a} from "./a"; export const b = 2; (globalThis as any).effect = true;',
-    "main.ts": 'import {a} from "./a"; export function main(){return [a, !!(globalThis as any).effect]}',
+    "b.ts":
+      'import {a} from "./a"; export const b = 2; (globalThis as any).effect = true;',
+    "main.ts":
+      'import {a} from "./a"; export function main(){return [a, !!(globalThis as any).effect]}',
   });
   assert.doesNotMatch(code, /\bdeclare\b|\bconst b\b/);
 });
 
 test("erased imports referenced in shorthand or re-exports retain their types", () => {
   for (const body of [
-    'export function main(){const obj: {value: typeof value} = {value: 3}; return obj.value}',
-    'export type {value}; export function main(){return 3}',
+    "export function main(){const obj: {value: typeof value} = {value: 3}; return obj.value}",
+    "export type {value}; export function main(){return 3}",
   ]) {
     const f = fixture({
       "lib.ts": "export const value = 3;",
@@ -34,15 +36,23 @@ test("erased imports referenced in shorthand or re-exports retain their types", 
   }
   differential({
     "lib.ts": "export const value = 3;",
-    "main.ts": 'import {value} from "./lib"; export function main(){return {value}}',
+    "main.ts":
+      'import {value} from "./lib"; export function main(){return {value}}',
   });
 });
 
 test("CLI creates nested output directories and reports errors without stacks", () => {
-  const f = fixture({ "main.ts": "export function main(config: Record<string, unknown>){return config}" });
+  const f = fixture({
+    "main.ts":
+      "export function main(config: Record<string, unknown>){return config}",
+  });
   try {
     const output = path.join(f.dir, "new", "nested", "script.ts");
-    const run = (args) => spawnSync(process.execPath, ["dist/cli.js", ...args], { encoding: "utf8" });
+    const run = (args) =>
+      spawnSync(process.execPath, [cliPath, ...args], {
+        encoding: "utf8",
+        cwd: f.dir,
+      });
     const good = run([f.entry, "-o", output, "--source-map", "external"]);
     assert.equal(good.status, 0, good.stderr);
     assert.ok(fs.existsSync(output + ".map"));
@@ -69,10 +79,48 @@ test("CLI creates nested output directories and reports errors without stacks", 
 });
 
 test("default strict checks and explicit project overrides remain effective", () => {
-  const f = fixture({ "main.ts": "export function main(config){return config}" }, { strict: false });
+  const f = fixture(
+    { "main.ts": "export function main(config){return config}" },
+    { strict: false },
+  );
   try {
     assert.throws(() => build({ entry: f.entry }), /TS7006/);
     assert.match(build(f), /function main/);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("inferred type-only block variables reference renamed types", () => {
+  const f = fixture({
+    "types.ts":
+      "export interface Shape {value: number}; if (true) {var item: Shape = {value: 1};} export {item};",
+    "main.ts":
+      'import type {item} from "./types"; interface Shape {other: string}; export function main(){const x: typeof item = {value: 1}; return x.value}',
+  });
+  try {
+    const code = build(f);
+    const renamed = code.match(/interface (__[a-f0-9]+_Shape)/)?.[1];
+    assert.ok(renamed);
+    assert.ok(code.includes(`declare var item: ${renamed};`));
+    assert.equal(executeFlat(code), 1);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("explicit projects retain the documented deprecation compatibility policy", () => {
+  const f = fixture(
+    { "main.ts": "export function main(){return 1}" },
+    {
+      baseUrl: ".",
+      ignoreDeprecations: "5.0",
+    },
+  );
+  try {
+    assert.equal(executeFlat(build(f)), 1);
+    fs.writeFileSync(f.entry, "export const value: number = 'wrong';");
+    assert.throws(() => build(f), /TS2322/);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }

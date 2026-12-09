@@ -3,8 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { build } from "../dist/index.js";
+
+export const cliPath = fileURLToPath(
+  new URL("../dist/cli.js", import.meta.url),
+);
 
 export function fixture(files, config = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-cmacro-"));
@@ -85,4 +90,3 @@ export function differential(files, options = {}) {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
 }
-

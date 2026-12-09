@@ -6,7 +6,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import ts from "typescript";
 import { build } from "../dist/index.js";
 
-import { fixture, executeFlat, differential } from "./helpers.mjs";
+import { cliPath, fixture, executeFlat, differential } from "./helpers.mjs";
 
 test("named imports, live aliases, conflicting private symbols, shadows and object keys", () => {
   differential({
@@ -158,14 +158,17 @@ test("unsupported namespace objects and external modules fail explicitly", () =>
   }
 });
 
-test("output validation rejects conflicting global declarations", () => {
-  const f = fixture({
-    "main.ts": "export const Array = 1; export function main(){return Array}",
-  });
-  try {
-    assert.throws(() => build(f), /Array/);
-  } finally {
-    fs.rmSync(f.dir, { recursive: true, force: true });
+test("output validation rejects conflicting global declarations in CJS and ESM projects", () => {
+  for (const type of ["commonjs", "module"]) {
+    const f = fixture({
+      "package.json": JSON.stringify({ type }),
+      "main.ts": "export const Array = 1; export function main(){return Array}",
+    });
+    try {
+      assert.throws(() => build(f), /TS2451.*Array/, type);
+    } finally {
+      fs.rmSync(f.dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -322,7 +325,7 @@ test("the README Clash configuration example builds", () => {
 
 test("CLI project/compact/output options work and failures do not overwrite output", () => {
   const f = fixture({ "main.ts": "export function main(){return 3}" });
-  const cli = path.resolve("dist/cli.js");
+  const cli = cliPath;
   const output = path.join(f.dir, "script.ts");
   try {
     execFileSync(process.execPath, [

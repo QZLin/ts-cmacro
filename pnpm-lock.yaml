@@ -16,8 +16,8 @@ importers:
         version: 6.0.3
     devDependencies:
       '@types/node':
-        specifier: ^20.19.0
-        version: 20.19.43
+        specifier: ^22.0.0
+        version: 22.20.7
       eslint:
         specifier: ^10.16.0
         version: 10.16.0
@@ -161,8 +161,8 @@ packages:
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
     dev: true
 
-  /@types/node@20.19.43:
-    resolution: {integrity: sha512-6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA==}
+  /@types/node@22.20.7:
+    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
     dependencies:
       undici-types: 6.21.0
     dev: true

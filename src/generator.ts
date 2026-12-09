@@ -20,8 +20,8 @@ function outputProgram(
   const compilerOptions: ts.CompilerOptions = {
     ...options,
     module: ts.ModuleKind.Node16,
-    moduleResolution: 3,
-    moduleDetection: 2,
+    moduleResolution: ts.ModuleResolutionKind.Node16,
+    moduleDetection: ts.ModuleDetectionKind.Legacy,
     rootDir: undefined,
     outDir: undefined,
     declarationDir: undefined,

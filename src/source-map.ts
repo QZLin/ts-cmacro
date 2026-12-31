@@ -1,5 +1,5 @@
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "./typescript.js";
 import { CompilerProgram, parseSource } from "./program.js";
 import { NodeOrigins, type OriginMetadata } from "./origin.js";
 
@@ -34,7 +34,7 @@ export function printMappedNode(
   origins: NodeOrigins,
   program: CompilerProgram,
 ): MappedChunk {
-  const text = program.printNode(node, source);
+  const text = program.printNode(node);
   const printed = parseSource("__cmacro_mapping__.ts", text);
   const mappings: NodeMapping[] = [];
   const children = (node: ts.Node) => {

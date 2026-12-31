@@ -42,14 +42,15 @@
   "license": "GPL-3.0",
   "packageManager": "pnpm@8.15.9",
   "dependencies": {
-    "commander": "^9.5.0",
-    "typescript": "~6.0.3"
+    "@typescript/native": "npm:typescript@7.1.2",
+    "commander": "^9.5.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "eslint": "^10.16.0",
-    "typescript-eslint": "^8.48.0",
-    "prettier": "^3.7.0"
+    "prettier": "^3.7.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.48.0"
   },
   "repository": {
     "type": "git",

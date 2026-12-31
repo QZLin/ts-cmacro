@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "./typescript.js";
 import { NodeOrigins } from "./origin.js";
 import type {
   CompilerProgram,
@@ -86,7 +86,9 @@ export class SymbolTransformer {
         if (
           !(symbol.flags & ts.SymbolFlags.Alias) &&
           symbol.name !== "default" &&
-          symbol.declarations?.some((decl) => decl.getSourceFile() === file)
+          this.checker
+            .getDeclarations(symbol)
+            .some((decl) => decl.getSourceFile() === file)
         )
           add(file, symbol, symbol.name);
       }
@@ -136,13 +138,16 @@ export class SymbolTransformer {
           const symbol = this.symbol(member);
           if (
             this.checker.getConstantValue(node) !== undefined &&
-            symbol?.declarations?.some(
-              (decl) =>
-                ts.isEnumMember(decl) &&
-                ts
-                  .getModifiers(decl.parent)
-                  ?.some((mod) => mod.kind === ts.SyntaxKind.ConstKeyword),
-            )
+            symbol &&
+            this.checker
+              .getDeclarations(symbol)
+              .some(
+                (decl) =>
+                  ts.isEnumMember(decl) &&
+                  ts
+                    .getModifiers(decl.parent)
+                    ?.some((mod) => mod.kind === ts.SyntaxKind.ConstKeyword),
+              )
           )
             return;
         }
@@ -190,9 +195,9 @@ export class SymbolTransformer {
     if (globalFile) {
       for (const symbol of this.checker.getVisibleSymbols(globalFile, meaning))
         if (
-          symbol.declarations?.some(
-            (decl) => !graph.edges.has(decl.getSourceFile()),
-          )
+          this.checker
+            .getDeclarations(symbol)
+            .some((decl) => !graph.edges.has(decl.getSourceFile()))
         ) {
           occupied.add(symbol.name);
           this.used.add(symbol.name);
@@ -265,7 +270,7 @@ export class SymbolTransformer {
     )
       return symbol;
     seen.add(symbol);
-    for (const decl of symbol.declarations ?? []) {
+    for (const decl of this.checker.getDeclarations(symbol)) {
       let moduleSpecifier: ts.Expression | undefined;
       let name: string | undefined;
       if (ts.isImportClause(decl)) {
@@ -305,7 +310,9 @@ export class SymbolTransformer {
   namesForFile(file: ts.SourceFile): string[] {
     const names = [...this.names]
       .filter(([symbol]) =>
-        symbol.declarations?.some((decl) => decl.getSourceFile() === file),
+        this.checker
+          .getDeclarations(symbol)
+          .some((decl) => decl.getSourceFile() === file),
       )
       .map(([, name]) => name);
     for (const stmt of file.statements) {
@@ -318,237 +325,229 @@ export class SymbolTransformer {
   transform(file: ts.SourceFile): ts.SourceFile {
     this.origins.register(file);
     const f = ts.factory;
-    const transformation = ts.transform(file, [
-      (context) => {
-        const identifier = (name: string, original: ts.Node) => {
-          const replacement = f.createIdentifier(name);
-          this.origins.inherit(replacement, original);
-          return replacement;
-        };
-        const visit: ts.Visitor = (node) => {
-          const replacement = rewrite(node);
-          if (replacement && !Array.isArray(replacement))
-            this.origins.inherit(replacement as ts.Node, node);
-          return replacement;
-        };
-        const rewrite: ts.Visitor = (node) => {
-          if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-            return undefined;
-          if (ts.isExportAssignment(node))
-            return f.createVariableStatement(
-              undefined,
-              f.createVariableDeclarationList(
-                [
-                  f.createVariableDeclaration(
-                    f.createIdentifier(this.defaults.get(node)!),
-                    undefined,
-                    undefined,
-                    ts.visitNode(node.expression, visit) as ts.Expression,
-                  ),
-                ],
-                ts.NodeFlags.Const,
+    const identifier = (name: string, original: ts.Node) => {
+      const replacement = f.createIdentifier(name);
+      this.origins.inherit(replacement, original);
+      return replacement;
+    };
+    const visit: ts.Visitor = (node) => {
+      const replacement = rewrite(node);
+      if (replacement && !Array.isArray(replacement))
+        this.origins.inherit(replacement as ts.Node, node);
+      return replacement;
+    };
+    const rewrite: ts.Visitor = (node) => {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+        return undefined;
+      if (ts.isExportAssignment(node))
+        return f.createVariableStatement(
+          undefined,
+          f.createVariableDeclarationList(
+            [
+              f.createVariableDeclaration(
+                f.createIdentifier(this.defaults.get(node)!),
+                undefined,
+                undefined,
+                ts.visitNode(node.expression, visit) as ts.Expression,
               ),
-            );
-          if (ts.isShorthandPropertyAssignment(node)) {
-            const symbol = this.resolveSymbol(
-              this.checker.getShorthandAssignmentValueSymbol(node),
-            );
-            const name = symbol && this.names.get(symbol);
-            if (name && ts.isIdentifier(node.name) && name !== node.name.text)
-              return f.createPropertyAssignment(
-                node.name,
-                node.objectAssignmentInitializer
-                  ? f.createBinaryExpression(
-                      identifier(name, node.name),
-                      ts.SyntaxKind.EqualsToken,
-                      ts.visitNode(
-                        node.objectAssignmentInitializer,
-                        visit,
-                      ) as ts.Expression,
-                    )
-                  : identifier(name, node.name),
-              );
-          }
-          if (
-            ts.isBindingElement(node) &&
-            !node.propertyName &&
-            node.name &&
-            ts.isIdentifier(node.name) &&
-            ts.isObjectBindingPattern(node.parent) &&
-            !node.dotDotDotToken
-          ) {
-            const symbol = this.symbol(node.name);
-            const name = symbol && this.names.get(symbol);
-            if (name && name !== node.name.text)
-              return f.updateBindingElement(
-                node,
-                node.dotDotDotToken,
-                node.name,
-                identifier(name, node.name),
-                ts.visitNode(node.initializer, visit) as
-                  ts.Expression | undefined,
-              );
-          }
-          // Namespace members resolve to the same exported symbols as named imports.
-          if (
-            ts.isPropertyAccessExpression(node) ||
-            ts.isElementAccessExpression(node)
-          ) {
-            const member = ts.isPropertyAccessExpression(node)
-              ? node.name
-              : node.argumentExpression;
-            const symbol = this.symbol(member);
-            const constant = this.checker.getConstantValue(node);
-            if (
-              constant !== undefined &&
-              symbol?.declarations?.some(
-                (decl) =>
-                  ts.isEnumMember(decl) &&
-                  ts
-                    .getModifiers(decl.parent)
-                    ?.some((mod) => mod.kind === ts.SyntaxKind.ConstKeyword),
-              )
+            ],
+            ts.NodeFlags.Const,
+          ),
+        );
+      if (ts.isShorthandPropertyAssignment(node)) {
+        const symbol = this.resolveSymbol(
+          this.checker.getShorthandAssignmentValueSymbol(node),
+        );
+        const name = symbol && this.names.get(symbol);
+        if (name && ts.isIdentifier(node.name) && name !== node.name.text)
+          return f.createPropertyAssignment(
+            node.name,
+            node.objectAssignmentInitializer
+              ? f.createBinaryExpression(
+                  identifier(name, node.name),
+                  ts.SyntaxKind.EqualsToken,
+                  ts.visitNode(
+                    node.objectAssignmentInitializer,
+                    visit,
+                  ) as ts.Expression,
+                )
+              : identifier(name, node.name),
+          );
+      }
+      if (
+        ts.isBindingElement(node) &&
+        !node.propertyName &&
+        node.name &&
+        ts.isIdentifier(node.name) &&
+        ts.isObjectBindingPattern(node.parent) &&
+        !node.dotDotDotToken
+      ) {
+        const symbol = this.symbol(node.name);
+        const name = symbol && this.names.get(symbol);
+        if (name && name !== node.name.text)
+          return f.updateBindingElement(
+            node,
+            node.dotDotDotToken,
+            node.name,
+            identifier(name, node.name),
+            ts.visitNode(node.initializer, visit) as ts.Expression | undefined,
+          );
+      }
+      // Namespace members resolve to the same exported symbols as named imports.
+      if (
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)
+      ) {
+        const member = ts.isPropertyAccessExpression(node)
+          ? node.name
+          : node.argumentExpression;
+        const symbol = this.symbol(member);
+        const constant = this.checker.getConstantValue(node);
+        if (
+          constant !== undefined &&
+          symbol &&
+          this.checker
+            .getDeclarations(symbol)
+            .some(
+              (decl) =>
+                ts.isEnumMember(decl) &&
+                ts
+                  .getModifiers(decl.parent)
+                  ?.some((mod) => mod.kind === ts.SyntaxKind.ConstKeyword),
             )
-              return typeof constant === "string"
-                ? f.createStringLiteral(constant)
-                : constant < 0
-                  ? f.createPrefixUnaryExpression(
-                      ts.SyntaxKind.MinusToken,
-                      f.createNumericLiteral(-constant),
-                    )
-                  : f.createNumericLiteral(constant);
-          }
-          if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node)) {
-            const member = ts.isPropertyAccessExpression(node)
-              ? node.name
-              : node.right;
-            const symbol = this.symbol(member);
-            const name = symbol && this.names.get(symbol);
-            const left = ts.isPropertyAccessExpression(node)
-              ? node.expression
-              : node.left;
-            const leftSymbol = this.symbol(left);
-            if (
-              name &&
-              leftSymbol?.flags &&
-              leftSymbol.flags & ts.SymbolFlags.Module
-            ) {
-              if (
-                ts.isPropertyAccessExpression(node) &&
-                ((ts.isCallExpression(node.parent) &&
-                  node.parent.expression === node) ||
-                  (ts.isTaggedTemplateExpression(node.parent) &&
-                    node.parent.tag === node))
-              )
-                this.graph.error(
-                  node,
-                  "Namespace method calls are not supported; use a named import to make the receiver explicit",
-                );
-              return f.createIdentifier(name);
-            }
-          }
+        )
+          return typeof constant === "string"
+            ? f.createStringLiteral(constant)
+            : constant < 0
+              ? f.createPrefixUnaryExpression(
+                  ts.SyntaxKind.MinusToken,
+                  f.createNumericLiteral(-constant),
+                )
+              : f.createNumericLiteral(constant);
+      }
+      if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node)) {
+        const member = ts.isPropertyAccessExpression(node)
+          ? node.name
+          : node.right;
+        const symbol = this.symbol(member);
+        const name = symbol && this.names.get(symbol);
+        const left = ts.isPropertyAccessExpression(node)
+          ? node.expression
+          : node.left;
+        const leftSymbol = this.symbol(left);
+        if (
+          name &&
+          leftSymbol?.flags &&
+          leftSymbol.flags & ts.SymbolFlags.Module
+        ) {
           if (
-            node.kind === ts.SyntaxKind.ThisKeyword &&
-            ts.isExternalModule(file)
-          ) {
-            let scope: ts.Node | undefined = node.parent;
-            while (
-              scope &&
-              !ts.isSourceFile(scope) &&
-              !(ts.isFunctionLike(scope) && !ts.isArrowFunction(scope)) &&
-              !ts.isClassLike(scope)
-            )
-              scope = scope.parent;
-            if (scope && ts.isSourceFile(scope)) return f.createVoidZero();
-          }
-          if (ts.isIdentifier(node)) {
-            const symbol = this.symbol(node);
-            const name = symbol && this.names.get(symbol);
-            if (name) return f.createIdentifier(name);
-            if (
-              symbol?.flags &&
-              symbol.flags & ts.SymbolFlags.Module &&
-              symbol.declarations?.some((d) => ts.isSourceFile(d))
-            )
-              this.graph.error(
-                node,
-                "Namespace objects are not supported; use static namespace members or named imports",
-              );
-          }
-          let updated = ts.visitEachChild(node, visit, context);
-          // A .d.ts namespace loses its implicit ambient context when printed as .ts.
-          if (
-            file.isDeclarationFile &&
-            ts.isModuleDeclaration(updated) &&
-            ts.isSourceFile(node.parent) &&
-            !ts
-              .getModifiers(updated)
-              ?.some(
-                (modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword,
-              )
+            ts.isPropertyAccessExpression(node) &&
+            ((ts.isCallExpression(node.parent) &&
+              node.parent.expression === node) ||
+              (ts.isTaggedTemplateExpression(node.parent) &&
+                node.parent.tag === node))
           )
-            updated = f.updateModuleDeclaration(
-              updated,
-              [
-                ...(updated.modifiers ?? []),
-                f.createModifier(ts.SyntaxKind.DeclareKeyword),
-              ],
-              updated.name,
-              updated.body,
+            this.graph.error(
+              node,
+              "Namespace method calls are not supported; use a named import to make the receiver explicit",
             );
+          return f.createIdentifier(name);
+        }
+      }
+      if (
+        node.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isExternalModule(file)
+      ) {
+        let scope: ts.Node | undefined = node.parent;
+        while (
+          scope &&
+          !ts.isSourceFile(scope) &&
+          !(ts.isFunctionLike(scope) && !ts.isArrowFunction(scope)) &&
+          !ts.isClassLike(scope)
+        )
+          scope = scope.parent;
+        if (scope && ts.isSourceFile(scope)) return f.createVoidZero();
+      }
+      if (ts.isIdentifier(node)) {
+        const symbol = this.symbol(node);
+        const name = symbol && this.names.get(symbol);
+        if (name) return f.createIdentifier(name);
+        if (
+          symbol?.flags &&
+          symbol.flags & ts.SymbolFlags.Module &&
+          this.checker.getDeclarations(symbol).some((d) => ts.isSourceFile(d))
+        )
+          this.graph.error(
+            node,
+            "Namespace objects are not supported; use static namespace members or named imports",
+          );
+      }
+      let updated = ts.visitEachChild(node, visit);
+      // A .d.ts namespace loses its implicit ambient context when printed as .ts.
+      if (
+        file.isDeclarationFile &&
+        ts.isModuleDeclaration(updated) &&
+        ts.isSourceFile(node.parent) &&
+        !ts
+          .getModifiers(updated)
+          ?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword)
+      )
+        updated = f.updateModuleDeclaration(
+          updated,
+          [
+            ...(updated.modifiers ?? []),
+            f.createModifier(ts.SyntaxKind.DeclareKeyword),
+          ],
+          updated.name,
+          undefined,
+          updated.body,
+        );
 
-          if (
-            ts.isFunctionDeclaration(updated) &&
-            !updated.name &&
-            this.defaults.has(node as ts.Statement)
-          )
-            updated = f.updateFunctionDeclaration(
-              updated,
-              updated.modifiers,
-              updated.asteriskToken,
-              f.createIdentifier(this.defaults.get(node as ts.Statement)!),
-              updated.typeParameters,
-              updated.parameters,
-              updated.type,
-              updated.body,
-            );
-          if (
-            ts.isClassDeclaration(updated) &&
-            !updated.name &&
-            this.defaults.has(node as ts.Statement)
-          )
-            updated = f.updateClassDeclaration(
-              updated,
-              updated.modifiers,
-              f.createIdentifier(this.defaults.get(node as ts.Statement)!),
-              updated.typeParameters,
-              updated.heritageClauses,
-              updated.members,
-            );
-          if (
-            node.parent &&
-            ts.isSourceFile(node.parent) &&
-            ts.canHaveModifiers(updated)
-          )
-            updated = f.replaceModifiers(
-              updated,
-              ts
-                .getModifiers(updated)
-                ?.filter(
-                  (m) =>
-                    m.kind !== ts.SyntaxKind.ExportKeyword &&
-                    m.kind !== ts.SyntaxKind.DefaultKeyword,
-                ),
-            );
-          return updated;
-        };
-        return (source) => ts.visitNode(source, visit) as ts.SourceFile;
-      },
-    ]);
-    try {
-      return transformation.transformed[0];
-    } finally {
-      transformation.dispose();
-    }
+      if (
+        ts.isFunctionDeclaration(updated) &&
+        !updated.name &&
+        this.defaults.has(node as ts.Statement)
+      )
+        updated = f.updateFunctionDeclaration(
+          updated,
+          updated.modifiers,
+          updated.asteriskToken,
+          f.createIdentifier(this.defaults.get(node as ts.Statement)!),
+          updated.typeParameters,
+          updated.parameters,
+          updated.type,
+          updated.body,
+        );
+      if (
+        ts.isClassDeclaration(updated) &&
+        !updated.name &&
+        this.defaults.has(node as ts.Statement)
+      )
+        updated = f.updateClassDeclaration(
+          updated,
+          updated.modifiers,
+          f.createIdentifier(this.defaults.get(node as ts.Statement)!),
+          updated.typeParameters,
+          updated.heritageClauses,
+          updated.members,
+        );
+      if (
+        node.parent &&
+        ts.isSourceFile(node.parent) &&
+        ts.canHaveModifiers(updated)
+      )
+        updated = ts.replaceModifiers(
+          updated,
+          ts
+            .getModifiers(updated)
+            ?.filter(
+              (m) =>
+                m.kind !== ts.SyntaxKind.ExportKeyword &&
+                m.kind !== ts.SyntaxKind.DefaultKeyword,
+            ),
+        );
+      return updated;
+    };
+    return ts.visitNode(file, visit) as ts.SourceFile;
   }
 }

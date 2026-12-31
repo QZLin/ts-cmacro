@@ -31,7 +31,7 @@ jobs:
           cache: pnpm
       # pnpm test builds explicitly; skip prepare to avoid a duplicate build.
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node --input-type=module -e "import ts from 'typescript'; if (!/^6\./.test(ts.version)) process.exit(1)"
+      - run: node --input-type=module -e "import { createRequire } from 'node:module'; const { version } = createRequire(import.meta.url)('@typescript/native/package.json'); if (version !== '7.1.2') process.exit(1)"
       - run: pnpm test
       - run: pnpm lint && pnpm format:check
         if: matrix.node == 22 && matrix.os == 'ubuntu-latest'

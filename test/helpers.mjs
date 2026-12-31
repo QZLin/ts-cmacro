@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { build } from "../dist/index.js";
 
 export const cliPath = fileURLToPath(
@@ -34,32 +34,40 @@ export function fixture(files, config = {}) {
 }
 
 export function executeFlat(code) {
-  const { outputText } = ts.transpileModule(
-    code + "\n globalThis.result = main();",
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2020,
-        module: ts.ModuleKind.None,
+  const api = new API({ cwd: process.cwd() });
+  try {
+    const { outputText } = api.transpileModule(
+      code + "\n globalThis.result = main();",
+      {
+        compilerOptions: {
+          target: ScriptTarget.ES2020,
+          module: ModuleKind.None,
+        },
       },
-    },
-  );
-  const context = vm.createContext({});
-  vm.runInContext(outputText, context);
-  return JSON.parse(JSON.stringify(context.result));
+    );
+    const context = vm.createContext({});
+    vm.runInContext(outputText, context);
+    return JSON.parse(JSON.stringify(context.result));
+  } finally {
+    api.close();
+  }
 }
 
 export function executeModules(dir) {
   const cache = new Map();
   const context = vm.createContext({});
-  const program = ts.createProgram([path.join(dir, "main.ts")], {
-    target: ts.ScriptTarget.ES2020,
-    module: ts.ModuleKind.CommonJS,
+  const api = new API({ cwd: dir });
+  const program = api.createProgram([path.join(dir, "main.ts")], {
+    target: ScriptTarget.ES2020,
+    module: ModuleKind.CommonJS,
     types: [],
     strict: true,
   });
-  const emitted = new Map();
-  program.emit(undefined, (filename, code) =>
-    emitted.set(path.resolve(filename), code),
+  const emitted = new Map(
+    [...program.emitToString().outputFiles].map(([filename, file]) => [
+      path.resolve(filename),
+      file.text,
+    ]),
   );
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename).exports;
@@ -78,7 +86,12 @@ export function executeModules(dir) {
     );
     return module.exports;
   }
-  return JSON.parse(JSON.stringify(load(path.join(dir, "main.ts")).main()));
+  try {
+    return JSON.parse(JSON.stringify(load(path.join(dir, "main.ts")).main()));
+  } finally {
+    program.dispose();
+    api.close();
+  }
 }
 
 export function differential(files, options = {}) {

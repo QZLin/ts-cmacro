@@ -1,4 +1,5 @@
 import { load } from "./program.js";
+import { closeAPI } from "./typescript.js";
 import { ModuleGraph } from "./graph.js";
 import { generate } from "./generator.js";
 
@@ -26,13 +27,15 @@ export function build(
 ): string;
 export function build(options: BuildOptions): string | BuildResult;
 export function build(options: BuildOptions): string | BuildResult {
-  const loaded = load(options);
+  let loaded: ReturnType<typeof load> | undefined;
   try {
+    loaded = load(options);
     const graph = new ModuleGraph(loaded.program, loaded.compilerOptions);
     graph.collect(loaded.file);
     graph.sort(loaded.file);
     return generate(loaded, graph, options);
   } finally {
-    loaded.program.close();
+    loaded?.program.close();
+    closeAPI();
   }
 }

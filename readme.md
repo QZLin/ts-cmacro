@@ -21,7 +21,7 @@ function main(config) {
 This documentation describes the upcoming 1.1.2 release. Earlier published versions
 use the previous compiler implementation; see [CHANGELOG.md](CHANGELOG.md) for migration details.
 
-Requires Node.js 22 or newer. The project uses TypeScript 6.0.3. The installed CLI command is `ts-cmacro`.
+Requires Node.js 22 or newer. The runtime uses TypeScript 7.1.2's native API. The installed CLI command is `ts-cmacro`.
 
 ```bash
 # Install globally
@@ -49,7 +49,6 @@ are reported with a nonzero exit status and no internal exception stack.
 
 The JavaScript signature above illustrates the host runtime interface. Use `-p`
 when you want your project's compiler settings (including `strict: false`).
-
 
 ```bash
 # Basic usage (outputs TypeScript)
@@ -107,7 +106,11 @@ import fs from "node:fs";
 import { build } from "@qzlin/ts-cmacro";
 
 const output = "dist/script.ts";
-const { code, map } = build({ entry: "src/main.ts", output, sourceMap: "external" });
+const { code, map } = build({
+  entry: "src/main.ts",
+  output,
+  sourceMap: "external",
+});
 fs.writeFileSync(output, code);
 fs.writeFileSync(output + ".map", map);
 ```
@@ -184,7 +187,7 @@ function main(config: ClashConfig) {
 
 `ts-cmacro` will:
 
-1. Parse the TypeScript program using the TypeScript Compiler API
+1. Parse and type-check the input with the TypeScript 7 native API
 2. Resolve imports and re-exports using the supplied project configuration
 3. Order runtime dependencies and diagnose cycles
 4. Preserve symbol names when safe, rename conflicts, and rewrite imports to preserve live bindings
@@ -317,11 +320,9 @@ host runtimes can call `main`.
 
 `tsconfig` / `--project` is explicit; without it, the tool uses ES2018 and strict
 checking, with `skipLibCheck` enabled to avoid rechecking standard library declarations. Project options are loaded with TypeScript's config parser, including
-`extends`, `paths`, `lib`, and `typeRoots`. TypeScript 6 deprecates `baseUrl`;
-the tool overrides `ignoreDeprecations` with `"6.0"` for both default and explicit
-projects, suppressing all TypeScript 6 option-deprecation diagnostics (including
-`baseUrl`), while retaining other diagnostics. This is a compatibility policy;
-prefer relative `paths` targets such as `"./lib/*"`. The entry and its dependencies
+`extends`, `paths`, `lib`, and `typeRoots`. TypeScript 7 removes `baseUrl`; use
+relative `paths` targets such as `"./lib/*"` instead. Removed or unsupported
+compiler options are reported as diagnostics. The entry and its dependencies
 form the input program; unrelated files from `include` are not bundled. Module
 resolution settings are retained for input checking; output is checked as a script.
 
@@ -348,23 +349,21 @@ flattener, not a bundler for Node built-ins or runtime packages.
 literal contents are preserved. The output includes a strict-mode directive to
 preserve module function behavior.
 
-The project uses the TypeScript 6 Compiler API for building, source checking,
-symbol resolution, AST transformations, printing, and declaration emit.
-Compatible runtime and declaration emission reuse their existing Program and checker.
-Checkers initialize only when needed, and each Program reuses its printer. Name
-reservation scans the flattened files and queries ambient globals through the checker,
-avoiding recursive scans of standard libraries and Node type declarations.
-Input modules and final output scripts retain separate diagnostic checks. Projects
-with different module or emit options use a separate Program with shared source trees;
-`noEmit` semantics are retained where required for input validation.
+The project uses TypeScript 7.1.2's native synchronous API and AST API for source
+checking, symbol resolution, transformations, printing, and declaration emit. The
+native compiler runs through the API transport; compiler programs and parsed source
+leases are disposed after each build. Runtime imports are identified from native
+compiler emit, and output scripts are validated in a separate program. TypeScript 6
+is retained as a development-only dependency because the current typescript-eslint
+parser still requires its legacy compiler API.
 
 A 100-module benchmark with 2,000 interfaces and Node types measured the following
 changes against commit `ad4265f` on Linux with Node 24.22.2 and TypeScript 6.0.3:
 
-| Scenario | Programs before → after | Median before | Median after |
-| --- | --- | --- | --- |
-| Runtime modules | 3 → 2 | 1521 ms | 1195.5 ms |
-| With a type-only module | 5 → 3 | 1505 ms | 1253 ms |
+| Scenario                | Programs before → after | Median before | Median after |
+| ----------------------- | ----------------------- | ------------- | ------------ |
+| Runtime modules         | 3 → 2                   | 1521 ms       | 1195.5 ms    |
+| With a type-only module | 5 → 3                   | 1505 ms       | 1253 ms      |
 
 Both scenarios produced identical output SHA-256 hashes before and after optimization.
 The times are medians of the last four of five runs; results vary with hardware and
@@ -373,10 +372,15 @@ output hashes, and reuse limits.
 
 Run `pnpm benchmark` for the default 100-module fixture with three repetitions, or
 `pnpm benchmark 500 5` to change the module and repetition counts. The script reports
-wall time, TypeScript phase timings, Program count, and output SHA-256.
+wall time, native compiler server time/request counts, Program count, and output SHA-256.
 
-The dependency is constrained to the 6.0 patch series. CI checks the installed
-runtime version and runs regression tests on Node.js 22, 24, and 26 on Linux and Windows. The release workflow requires this same matrix before publishing.
+The comparison above is a historical TypeScript 6 measurement and does not represent
+the current TypeScript 7 native API implementation. Use the benchmark script for
+measurements of the current runtime.
+
+The runtime API dependency is pinned to 7.1.2. CI checks that version and runs
+regression tests on Node.js 22, 24, and 26 on Linux and Windows. The release workflow
+requires this same matrix before publishing.
 
 Node-level source maps match the transformed AST to the parsed TypeScript printer
 output. Original nodes retain precise ranges and identifier names; replacement

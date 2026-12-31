@@ -1,4 +1,4 @@
-import ts from "typescript";
+import * as ts from "./typescript.js";
 import path from "node:path";
 import { validateModules } from "./modules.js";
 import { CompilerProgram, parseSource } from "./program.js";
@@ -53,13 +53,9 @@ export class ModuleGraph {
     file: ts.SourceFile,
     spec: string,
   ): ts.SourceFile | undefined {
-    const resolved = ts.resolveModuleName(
-      spec,
-      file.fileName,
-      this.options,
-      ts.sys,
-    ).resolvedModule;
-    return resolved && this.program.getSourceFile(resolved.resolvedFileName);
+    const resolved = this.program.resolveModuleName(spec, file.fileName);
+    if (!resolved) return undefined;
+    return this.program.getSourceFile(resolved);
   }
 
   error(node: ts.Node, message: string): never {
@@ -100,7 +96,7 @@ export class ModuleGraph {
         (ts.isStringLiteral(node.name) ||
           (ts.isIdentifier(node.name) &&
             node.name.text === "global" &&
-            !(node.flags & ts.NodeFlags.Namespace)))
+            !(node.flags & ts.NodeFlags.NestedNamespace)))
       )
         this.error(node, "module and global augmentations are not supported");
       if (ts.isAwaitExpression(node)) {
@@ -127,9 +123,16 @@ export class ModuleGraph {
       const moduleSymbol = this.program
         .getTypeChecker()
         .getSymbolAtLocation(stmt.moduleSpecifier);
+      const declaration =
+        moduleSymbol &&
+        this.program
+          .getTypeChecker()
+          .getDeclarations(moduleSymbol)
+          .find(ts.isSourceFile);
       const dep =
-        moduleSymbol?.declarations?.find(ts.isSourceFile) ??
-        this.resolveScript(file, spec);
+        (declaration && ts.isSourceFile(declaration)
+          ? declaration
+          : undefined) ?? this.resolveScript(file, spec);
       if (!dep) this.error(stmt, `Cannot resolve source module ${spec}`);
       const normalize = (value: string) =>
         this.options.rewriteRelativeImportExtensions && value.startsWith(".")

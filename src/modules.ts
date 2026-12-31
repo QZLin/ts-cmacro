@@ -1,4 +1,4 @@
-import ts from "typescript";
+import * as ts from "./typescript.js";
 
 /** Ambient context is inherited, including dotted namespaces and .d.ts files. */
 export function validateModules(source: ts.SourceFile): void {

@@ -1,4 +1,4 @@
-import ts from "typescript";
+import * as ts from "./typescript.js";
 
 /** Authored range retained independently of synthetic node positions and parents. */
 export interface OriginMetadata {

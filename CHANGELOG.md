@@ -4,9 +4,10 @@
 
 ### Breaking changes
 
-- Use TypeScript `~6.0.3` as a runtime dependency and require Node.js 22+.
-  This release replaces the earlier published compiler implementation; the repository's
-  interim TypeScript 7 implementation is no longer used.
+- Use the TypeScript 7.1.2 native API for runtime type-checking, AST transforms,
+  printing, and declaration emit. Keep TypeScript 6.0.3 as a development-only
+  dependency for the current typescript-eslint parser.
+- Require Node.js 22+.
 
 ### Improvements
 
@@ -15,15 +16,13 @@
 
 - Normalize virtual and emitted file paths for Windows compiler hosts.
 - Enforce script semantics during output validation, including ESM projects.
-- Document suppression of TypeScript 6 option-deprecation diagnostics.
+- Report TypeScript 7's removed `baseUrl` option instead of suppressing its diagnostic.
 - Use explicit test paths and resolve the CLI relative to test files.
 - Generate inline and external source maps with original source contents and AST origins.
 
-- Reuse compatible checked programs for runtime and declaration emit; initialize
-  checkers lazily, reuse printers, and reserve globals without walking library ASTs.
 - Add a reproducible large-project benchmark (`pnpm benchmark`).
-- Reuse compiler source trees between input checking, emit, and output validation;
-  remove an unnecessary extra program from type-only declaration generation.
+- Report native API timing, request, transfer, and AST materialization metrics in
+  the benchmark.
 - Skip library declaration checking by default without an explicit project.
 - Omit entirely unused erased imports while retaining TypeScript's type-only semantics.
 - Create CLI output directories and report failures without internal exception stacks.

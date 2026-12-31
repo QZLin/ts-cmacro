@@ -1,5 +1,5 @@
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "./typescript.js";
 import {
   createSourceMap,
   printMappedNode,
@@ -14,7 +14,6 @@ function outputProgram(
   code: string,
   options: ts.CompilerOptions,
   entry: string,
-  previous: CompilerProgram,
   declarations = false,
 ) {
   const filename = path.join(path.dirname(entry), "__cmacro_output__.ts");
@@ -38,15 +37,9 @@ function outputProgram(
     allowImportingTsExtensions: false,
   };
   return {
-    program: new CompilerProgram(
-      filename,
-      compilerOptions,
-      undefined,
-      {
-        [filename]: code,
-      },
-      previous,
-    ),
+    program: new CompilerProgram(filename, compilerOptions, undefined, {
+      [filename]: code,
+    }),
     filename,
   };
 }
@@ -70,7 +63,7 @@ export function generate(
     Array.from(source.statements, (node) =>
       options.sourceMap
         ? printMappedNode(node, source, transformer.origins, program)
-        : { text: program.printNode(node, source), mappings: [] },
+        : { text: program.printNode(node), mappings: [] },
     );
   const separator = options.compact ? "\n" : "\n\n";
   let chunks = transformed.flatMap((t) => chunksFor(t.source));
@@ -81,7 +74,6 @@ export function generate(
       code,
       compilerOptions,
       file.fileName,
-      program,
       true,
     );
 
@@ -141,7 +133,7 @@ export function generate(
       }
       chunks = typeStatements
         .map((stmt): Chunk => ({
-          text: program.printNode(stmt, declarationFile),
+          text: program.printNode(stmt),
           mappings: [],
         }))
         .concat(
@@ -155,7 +147,7 @@ export function generate(
     }
   }
   code = '"use strict";\n' + code;
-  const output = outputProgram(code, compilerOptions, file.fileName, program);
+  const output = outputProgram(code, compilerOptions, file.fileName);
   try {
     diagnostics(output.program);
   } finally {

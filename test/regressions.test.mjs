@@ -109,18 +109,13 @@ test("inferred type-only block variables reference renamed types", () => {
   }
 });
 
-test("explicit projects retain the documented deprecation compatibility policy", () => {
+test("TypeScript 7 reports removed baseUrl project options", () => {
   const f = fixture(
     { "main.ts": "export function main(){return 1}" },
-    {
-      baseUrl: ".",
-      ignoreDeprecations: "5.0",
-    },
+    { baseUrl: "." },
   );
   try {
-    assert.equal(executeFlat(build(f)), 1);
-    fs.writeFileSync(f.entry, "export const value: number = 'wrong';");
-    assert.throws(() => build(f), /TS2322/);
+    assert.throws(() => build(f), /TS5102.*baseUrl/);
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }
@@ -150,7 +145,7 @@ test("emit reuse preserves project module settings and never writes compiler out
   for (const config of [
     { module: "ESNext" },
     { module: "ESNext", composite: true, tsBuildInfoFile: "cache.tsbuildinfo" },
-    { module: "CommonJS", moduleResolution: "Node10" },
+    { module: "CommonJS" },
     { module: "Node16", moduleResolution: "Node16" },
     { module: "ESNext", moduleResolution: "Bundler", declaration: true },
   ]) {

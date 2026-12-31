@@ -4,11 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
-import ts from "typescript";
 import { build } from "../dist/index.js";
+import { getProgramCount, resetProgramCount } from "../dist/program.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ts-cmacro-benchmark-"));
+const timingDir = path.join(dir, "timings");
+const previousTimingDir = process.env.TS_API_TIMING_DIR;
 const count = Number(process.argv[2] ?? 100);
 const runs = Number(process.argv[3] ?? 3);
 if (![count, runs].every((value) => Number.isSafeInteger(value) && value > 0)) {
@@ -41,6 +43,8 @@ try {
       "}; return result.value}\n",
   );
   const entry = path.join(dir, "main.ts");
+  fs.mkdirSync(timingDir);
+  process.env.TS_API_TIMING_DIR = timingDir;
   const tsconfig = path.join(dir, "tsconfig.json");
   fs.writeFileSync(
     tsconfig,
@@ -68,29 +72,40 @@ try {
           .replace("typeof item", "item"),
       );
     for (let run = 0; run < runs; run++) {
-      ts.performance.enable();
+      const previousTimingFiles = new Set(fs.readdirSync(timingDir));
+      resetProgramCount();
       const start = performance.now();
       const code = build({ entry, tsconfig });
-      const measurements = {};
-      ts.performance.forEachMeasure((name, ms) => {
-        measurements[name] = Math.round(ms);
-      });
+      const timingFile = fs
+        .readdirSync(timingDir)
+        .find((name) => !previousTimingFiles.has(name));
+      if (!timingFile) throw new Error("Missing TypeScript API timing data");
+      const measurements = JSON.parse(
+        fs.readFileSync(path.join(timingDir, timingFile), "utf8"),
+      ).timing;
       console.log(
         JSON.stringify({
           typeOnly,
           run: run + 1,
           modules: count,
           ms: Math.round(performance.now() - start),
-          programs: ts.performance.getCount("beforeProgram"),
+          programs: getProgramCount(),
           bytes: code.length,
           outputSha256: createHash("sha256").update(code).digest("hex"),
-          measurements,
+          nativeCompiler: {
+            serverMs: Math.round(measurements.totals.serverTimeMs),
+            requests: measurements.totals.requestCount,
+            nodesFetched: measurements.totals.nodesFetched,
+            bytesSent: measurements.totals.bytesSent,
+            bytesReceived: measurements.totals.bytesReceived,
+          },
         }),
       );
-      ts.performance.disable();
     }
     fs.writeFileSync(entry, original);
   }
 } finally {
+  if (previousTimingDir === undefined) delete process.env.TS_API_TIMING_DIR;
+  else process.env.TS_API_TIMING_DIR = previousTimingDir;
   fs.rmSync(dir, { recursive: true, force: true });
 }

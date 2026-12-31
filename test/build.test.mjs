@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import ts from "typescript";
+import * as ts from "@typescript/native/ast";
 import { build } from "../dist/index.js";
 
 import { cliPath, fixture, executeFlat, differential } from "./helpers.mjs";
@@ -610,8 +610,9 @@ test("replacement origins do not spread into synthetic descendants", async () =>
   const original = source.statements[1].expression;
   const origins = new NodeOrigins();
   origins.register(source);
-  const literal = ts.factory.createNumericLiteral(2);
+  const literal = ts.factory.createNumericLiteral("2", ts.TokenFlags.None);
   const replacement = ts.factory.createPrefixUnaryExpression(
+    undefined,
     ts.SyntaxKind.MinusToken,
     literal,
   );

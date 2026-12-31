@@ -11,9 +11,9 @@
     "ts-cmacro": "dist/cli.js"
   },
   "scripts": {
-    "build": "pnpm clean && tsc",
+    "build": "pnpm clean && node ./node_modules/@typescript/native/bin/tsc",
     "benchmark": "pnpm build && node scripts/benchmark.mjs",
-    "build:watch": "tsc --watch",
+    "build:watch": "node ./node_modules/@typescript/native/bin/tsc --watch",
     "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
     "lint": "eslint src",
     "format": "prettier --write \"src/**/*.ts\"",
